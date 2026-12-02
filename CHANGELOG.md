@@ -28,10 +28,10 @@
   after the simulated event. While it runs the clock has a red frame and a
   "SIM 0:25" badge counting down. Before, one click could leave the clock on
   the wrong time with the real bells silent.
-- A bell that comes late (the Mac busy, or the clock hidden) still rings, up to
-  a minute late. Bells more than a minute old, after sleep, stay silent as
-  before. The app also asks macOS not to put it to sleep (App Nap) while it
-  runs.
+- A bell that comes late while the Mac is awake (the Mac busy, or the clock
+  hidden) still rings, up to a minute late. Nothing rings for time the Mac
+  spent asleep, as before: after waking, the first bell is the next one due.
+  The app also asks macOS not to put it to sleep (App Nap) while it runs.
 - The overrides file: dates typed without leading zeros (`2026-12-3`) now count,
   where before they were accepted and quietly never matched. Settings shows
   what loaded under **Reload** ("Loaded 3 NYSE, 1 London and 0 Tokyo dates"),
@@ -42,7 +42,9 @@
   Polygon.io key. Before, they did nothing.
 - The Polygon.io key moves from the preferences file to your Keychain (once,
   at first launch), and is sent in a request header instead of the web
-  address. Clearing the key now also drops the closures it had found.
+  address. Clearing the key now also drops the closures it had found, even if
+  a check was still under way. If the Keychain can't save or clear the key,
+  Settings says so and keeps the last saved key.
 - The Polygon.io and holiday-list checks count time the Mac was asleep, and
   check on wake when one is due, so "every six hours" and "daily" hold.
 - **Heads-up before the bells.** Settings ▸ Sound ▸ Heads-up: off, or 1, 5 or

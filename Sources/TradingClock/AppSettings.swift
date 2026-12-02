@@ -33,7 +33,31 @@ final class AppSettings {
     static let maxAlerts = 20
     /// Polygon.io key for the optional online holiday check; empty means off. Kept in
     /// the Keychain, not the preferences.
-    var polygonAPIKey: String { didSet { if polygonAPIKey != oldValue { secret.write(polygonAPIKey) } } }
+    ///
+    /// A change is kept only once the Keychain has it. If saving (or clearing) fails, the
+    /// field goes back to the last saved key and `polygonKeyError` says why; there is no
+    /// plain-text fallback. A saved change also retires 0.3.0's plain-text copy, so a
+    /// key the user cleared or replaced can't come back from it at the next launch.
+    var polygonAPIKey: String {
+        didSet {
+            guard !revertingKey, polygonAPIKey != oldValue else { return }
+            do {
+                try secret.write(polygonAPIKey)
+                polygonKeyError = nil
+                d.removeObject(forKey: PolygonKey.legacyDefaultsKey)
+            } catch {
+                polygonKeyError = "Couldn't save the key: \(error.localizedDescription)"
+                // @Observable makes this a computed property, so setting it here runs
+                // this observer again; the flag stops that.
+                revertingKey = true
+                polygonAPIKey = oldValue
+                revertingKey = false
+            }
+        }
+    }
+    @ObservationIgnored private var revertingKey = false
+    /// Why the last change to the key wasn't saved, for Settings; nil when it was.
+    private(set) var polygonKeyError: String?
     private let secret: SecretStore
     /// Daily check of the GOV.UK and Japanese Cabinet Office holiday lists.
     var checkWorldHolidays: Bool { didSet { d.set(checkWorldHolidays, forKey: "checkWorldHolidays") } }

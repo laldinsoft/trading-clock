@@ -249,7 +249,7 @@ final class FeaturesTests: XCTestCase {
     func testAClosureFromTheOverridesFileIsAnnouncedToo() {
         let c = NYSECalendar(overrides: .init(closed: ["2026-12-3"]))
         XCTAssertEqual(ClockLogic.sessionLine(at: Day(2026, 12, 2).at(hour: 21, minute: 0), calendar: c, options: LineOptions()).text,
-                       "Closed · Tomorrow market closed")
+                       "Closed · Market closed tomorrow")
     }
 
     func testCountdownModeCarriesTheNotice() {

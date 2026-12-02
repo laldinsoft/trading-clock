@@ -15,9 +15,8 @@ public enum Firing: Equatable, Sendable {
 /// What fires between two ticks, and what the session line says. Kept out of the app
 /// so it is tested headless; the app only plays and draws the result.
 public enum ClockLogic {
-    /// A bell more than this late is stale: after sleep, or a long stall, it stays silent.
-    /// Anything later than one tick but sooner than this still rings, so a delayed timer
-    /// (App Nap, a busy main thread) no longer drops a bell.
+    /// While running continuously, a bell up to this late (inclusive) still rings; older
+    /// is stale and stays silent. Time asleep is handled by `FiringCursor`: nothing rings for it.
     public static let maxLateness: TimeInterval = 60
 
     /// What to sound for the time that passed from `previous` (exclusive) to `now`
@@ -33,7 +32,10 @@ public enum ClockLogic {
     public static func firings(after previous: Date, through now: Date, calendar: NYSECalendar,
                                options: LineOptions) -> [Firing] {
         guard now > previous else { return [] }
-        let from = max(previous, now.addingTimeInterval(-maxLateness))
+        // "Up to a minute late" includes exactly a minute: the window's lower end is
+        // exclusive, so it sits just below `now - maxLateness`.
+        let oldest = now.addingTimeInterval(-maxLateness)
+        let from = previous >= oldest ? previous : oldest.addingTimeInterval(-0.001)
         var out: [Firing] = calendar.events(after: from, through: now).map { .event($0.kind) }
         if options.headsUpMinutes > 0 {
             let lead = Double(options.headsUpMinutes) * 60
@@ -76,6 +78,36 @@ public enum ClockLogic {
     /// When a one-off simulation returns to real time: this long after the simulated
     /// event, in real seconds from when it started.
     public static let simulationLinger: TimeInterval = 30
+}
+
+/// The clock's memory of its last tick, which is what makes a bell ring once.
+///
+/// While the clock runs continuously, a late tick still rings what it covered, up to
+/// a minute late (`ClockLogic.maxLateness`). Sleep is different: nothing rings for
+/// time the Mac spent asleep, however recent (0.3.0's behaviour, kept). The app calls
+/// `suspend()` when the Mac is about to sleep and `resume()` when it wakes; a
+/// simulation jump calls `reset()`. After any of these the next tick only sets the
+/// cursor, so the first bell after wake is the next one due.
+public struct FiringCursor: Sendable {
+    public private(set) var last: Date?
+    public private(set) var suspended = false
+
+    public init() {}
+
+    /// Forget the last tick: the next tick sounds nothing.
+    public mutating func reset() { last = nil }
+    /// The Mac is going to sleep. Ticks until `resume()` sound nothing.
+    public mutating func suspend() { suspended = true; last = nil }
+    /// The Mac woke. The next tick sounds nothing; the one after counts normally.
+    public mutating func resume() { suspended = false; last = nil }
+
+    /// What to sound for a tick at `now`.
+    public mutating func advance(to now: Date, firings: (Date, Date) -> [Firing]) -> [Firing] {
+        guard !suspended else { last = nil; return [] }
+        defer { last = now }
+        guard let previous = last else { return [] }
+        return firings(previous, now)
+    }
 }
 
 /// Periodic checks that count time asleep.

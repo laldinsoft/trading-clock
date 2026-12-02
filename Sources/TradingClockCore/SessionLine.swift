@@ -359,7 +359,8 @@ extension ClockLogic {
         }
         if !tomorrow.isWeekend, !calendar.isTradingDay(tomorrow) {
             guard let rule = calendar.holidayName(tomorrow) else {
-                return Notice("Tomorrow market closed", "Tomorrow closed", "Tmrw closed")
+                // Not "Tomorrow closed": after the phase word it read "Closed · Tomorrow closed".
+                return Notice("Market closed tomorrow", nil, "Market closed tmrw")
             }
             let n = HolidayNames.display(rule)
             return Notice("Tomorrow \(n.full)", "Tomorrow \(n.short)", "Tmrw \(n.short)")

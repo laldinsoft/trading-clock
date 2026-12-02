@@ -10,11 +10,16 @@ protocol UpdateBackend: AnyObject {
     func fetchRelease() async throws -> ReleaseInfo
     /// Download, verify and stage; the installed app is untouched.
     func prepare(_ release: ReleaseInfo, current: AppVersion?) async throws -> UpdateInstaller.Staged
-    /// Re-verify and swap in one step. Synchronous: called right after the final go-ahead.
-    func commit(_ staged: UpdateInstaller.Staged) throws
+    /// Check the staged app again. Slow (signature and Gatekeeper), so it runs before
+    /// the final go-ahead.
+    func reverify(_ staged: UpdateInstaller.Staged) async throws
+    /// Only the exchange. Quick and synchronous: called straight after the final go-ahead.
+    func swap(_ staged: UpdateInstaller.Staged) throws
     func discard(_ staged: UpdateInstaller.Staged, committed: Bool)
     func checkReplaceable() throws
     func relaunch()
+    /// At launch: remove what a crashed earlier run left behind.
+    func sweepLeftovers()
 }
 
 /// Asks before anything visible happens; replaced in tests.
@@ -108,6 +113,7 @@ final class Updater {
     // MARK: Schedule
 
     func start() {
+        backend.sweepLeftovers()
         timer?.invalidate()
         // Every minute: install a staged update if the moment is quiet; otherwise, is a
         // daily check due?
@@ -124,7 +130,7 @@ final class Updater {
     func tick() async {
         guard !busy else { return }
         if staged != nil {
-            commitIfAllowed(userInitiated: false)
+            await commitIfAllowed(userInitiated: false)
         } else if autoCheck(), UpdateTiming.checkIsDue(last: lastChecked, now: Date()) {
             await check(userInitiated: false)
         }
@@ -137,7 +143,7 @@ final class Updater {
         if staged != nil {
             // Already downloaded and verified: offer it rather than fetch again.
             if userInitiated, !busy, let release = pending, prompts.offer(release, current: current) {
-                commitIfAllowed(userInitiated: true)
+                await commitIfAllowed(userInitiated: true)
             }
             return
         }
@@ -179,7 +185,7 @@ final class Updater {
 
     /// "Install … and Relaunch" from the menu.
     func installPending() async {
-        if staged != nil { commitIfAllowed(userInitiated: true); return }
+        if staged != nil { await commitIfAllowed(userInitiated: true); return }
         guard let pending else { return }
         await install(pending, userInitiated: true)
     }
@@ -200,19 +206,37 @@ final class Updater {
             return
         }
         busy = false
-        commitIfAllowed(userInitiated: userInitiated)
+        await commitIfAllowed(userInitiated: userInitiated)
     }
 
-    /// The last gate, on the main actor with nothing awaited before the swap: an
-    /// automatic install goes in only if it is still allowed now.
-    func commitIfAllowed(userInitiated: Bool) {
+    /// Puts the staged update in, in this order:
+    /// 1. (automatic only) a first look at the gate, so a busy minute costs nothing;
+    /// 2. the slow re-verification of the staged app;
+    /// 3. (automatic only) the final go-ahead on the main actor: automatic installs on,
+    ///    no simulation or tour, quiet time. Nothing slow comes after it;
+    /// 4. the exchange, then the relaunch.
+    /// If the final go-ahead refuses, the verified update stays staged for the next quiet minute.
+    func commitIfAllowed(userInitiated: Bool) async {
         guard let s = staged, !busy else { return }
-        if !userInitiated {
-            guard autoInstall(), isQuiet() else { state = .ready(s.version); return }
-        }
+        if !userInitiated, !(autoInstall() && isQuiet()) { state = .ready(s.version); return }
         busy = true
         do {
-            try backend.commit(s)
+            try await backend.reverify(s)
+        } catch {
+            busy = false
+            backend.discard(s, committed: false)
+            staged = nil
+            fail(error, userInitiated: userInitiated)
+            return
+        }
+        guard staged == s else { busy = false; return }  // discarded meanwhile (quitting)
+        if !userInitiated, !(autoInstall() && isQuiet()) {
+            busy = false
+            state = .ready(s.version)
+            return
+        }
+        do {
+            try backend.swap(s)
         } catch {
             busy = false
             backend.discard(s, committed: false)
@@ -271,8 +295,12 @@ final class LiveUpdateBackend: UpdateBackend {
     private let feed: URL
     private let app = Bundle.main.bundleURL
 
+    /// Where the staging folder of an update in progress is noted, for the next launch's sweep.
+    nonisolated static let stagingKey = "updateStagingFolder"
+
     init(current: AppVersion?) {
         installer.userAgent = "TradingClock/\(current?.description ?? "unknown")"
+        installer.recordStaging = { url in UserDefaults.standard.set(url?.path, forKey: LiveUpdateBackend.stagingKey) }
         feed = Self.feedURL()
     }
 
@@ -299,10 +327,29 @@ final class LiveUpdateBackend: UpdateBackend {
         return try await Task.detached { try await installer.prepare(release, over: app, current: current) }.value
     }
 
-    func commit(_ staged: UpdateInstaller.Staged) throws { try installer.commit(staged) }
-    func discard(_ staged: UpdateInstaller.Staged, committed: Bool) { UpdateInstaller.discard(staged, committed: committed) }
+    func reverify(_ staged: UpdateInstaller.Staged) async throws {
+        let installer = self.installer
+        try await Task.detached { try installer.reverify(staged) }.value
+    }
+
+    func swap(_ staged: UpdateInstaller.Staged) throws { try installer.swap(staged) }
+
+    func discard(_ staged: UpdateInstaller.Staged, committed: Bool) {
+        UpdateInstaller.discard(staged, committed: committed)
+        if !FileManager.default.fileExists(atPath: staged.folder.path) {
+            UserDefaults.standard.removeObject(forKey: Self.stagingKey)
+        }
+    }
+
     func checkReplaceable() throws { try UpdateInstaller.checkReplaceable(app) }
     func relaunch() { Updater.relaunch(app) }
+
+    func sweepLeftovers() {
+        let removed = UpdateInstaller.sweepLeftovers(recordedStaging: UserDefaults.standard.string(forKey: Self.stagingKey),
+                                                     installed: app)
+        UserDefaults.standard.removeObject(forKey: Self.stagingKey)
+        for u in removed { NSLog("Trading Clock: removed a leftover update folder %@", u.lastPathComponent) }
+    }
 }
 
 @MainActor

@@ -34,7 +34,7 @@ final class SessionLadderTests: XCTestCase {
         for (t, forms) in cases { XCTAssertEqual(line(t).notice?.forms, forms, "\(t)") }
         let c = NYSECalendar(overrides: .init(closed: ["2026-12-03", "2026-12-04"]))
         XCTAssertEqual(ClockLogic.sessionLine(at: Day(2026, 12, 2).at(hour: 21, minute: 0), calendar: c, options: LineOptions()).notice?.forms,
-                       ["Tomorrow market closed", "Tomorrow closed", "Tmrw closed"])
+                       ["Market closed tomorrow", "Market closed tomorrow", "Market closed tmrw"])
         XCTAssertEqual(ClockLogic.sessionLine(at: Day(2026, 12, 3).at(hour: 12, minute: 0), calendar: c, options: LineOptions()).notice?.forms,
                        ["Market holiday", "Market holiday", "Market holiday"])
     }
@@ -50,6 +50,16 @@ final class SessionLadderTests: XCTestCase {
         XCTAssertEqual(HolidayNames.display("Christmas Day").short, "Christmas")
         for rule in ["Good Friday", "Memorial Day", "Juneteenth", "Labor Day"] {
             XCTAssertEqual(HolidayNames.display(rule).short, rule)
+        }
+    }
+
+    func testNoNoticeRepeatsThePhaseWord() {
+        // "Closed · Tomorrow closed" stuttered; every form after "Closed" must read on its own.
+        let c = NYSECalendar(overrides: .init(closed: ["2026-12-03"]))
+        let l = ClockLogic.sessionLine(at: Day(2026, 12, 2).at(hour: 21, minute: 0), calendar: c, options: LineOptions())
+        for r in l.rungs(hasChips: true) where r.showsLead && r.noticeForm != nil {
+            XCTAssertFalse(l.drawn(r).hasPrefix("Closed · Closed"), l.drawn(r))
+            XCTAssertFalse(l.drawn(r).contains("Tomorrow closed"), l.drawn(r))
         }
     }
 

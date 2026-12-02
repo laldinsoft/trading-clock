@@ -46,14 +46,15 @@ final class PolygonKeyTests: XCTestCase {
     func testKeychainRoundTrip() throws {
         if ProcessInfo.processInfo.environment["CI"] != nil { throw XCTSkip("CI") }
         let k = KeychainSecret(service: "com.laldinsoft.trading-clock.tests", account: "round-trip-\(UUID().uuidString)")
-        defer { k.write("") }
+        defer { try? k.write("") }
         XCTAssertNil(k.read())
-        XCTAssertTrue(k.write("first"))
+        XCTAssertNoThrow(try k.write("first"))
         XCTAssertEqual(k.read(), "first")
-        XCTAssertTrue(k.write("second"))
+        XCTAssertNoThrow(try k.write("second"))
         XCTAssertEqual(k.read(), "second")
-        XCTAssertTrue(k.write(""))
+        XCTAssertNoThrow(try k.write(""))
         XCTAssertNil(k.read())
+        XCTAssertNoThrow(try k.write(""), "clearing an absent key is fine")
     }
 }
 
