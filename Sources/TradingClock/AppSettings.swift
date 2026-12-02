@@ -18,8 +18,19 @@ final class AppSettings {
     var showInfoLine: Bool { didSet { d.set(showInfoLine, forKey: "showInfoLine") } }
     /// Countdown to the next boundary instead of the session name.
     var showCountdown: Bool { didSet { d.set(showCountdown, forKey: "showCountdown") } }
-    /// 0 = off; otherwise a soft tick at every N-minute candle close during regular hours.
-    var candleTickMinutes: Int { didSet { d.set(candleTickMinutes, forKey: "candleTickMinutes") } }
+    /// The candle timeframe in minutes (1, 3, 5, 15, 30 or 60).
+    var candleMinutes: Int { didSet { d.set(candleMinutes, forKey: "candleMinutes") } }
+    /// A soft tick at each candle close during regular hours.
+    var candleTick: Bool { didSet { d.set(candleTick, forKey: "candleTick") } }
+    /// In regular hours, after the opening range, the line counts to the next candle close.
+    var candleCountdown: Bool { didSet { d.set(candleCountdown, forKey: "candleCountdown") } }
+    /// 0 = off; otherwise minutes of warning before the open, the close and the after-hours close.
+    var headsUpMinutes: Int { didSet { d.set(headsUpMinutes, forKey: "headsUpMinutes") } }
+    /// The user's own alerts, as JSON.
+    var customAlerts: [CustomAlert] {
+        didSet { if let data = try? JSONEncoder().encode(customAlerts) { d.set(data, forKey: "customAlerts") } }
+    }
+    static let maxAlerts = CustomAlert.maxCount
     /// Polygon.io key for the optional online holiday check; empty means off. Kept in
     /// the Keychain, not the preferences.
     ///
@@ -35,7 +46,7 @@ final class AppSettings {
                 polygonKeyError = nil
                 d.removeObject(forKey: PolygonKey.legacyDefaultsKey)
             } catch {
-                polygonKeyError = "Couldn't save the key: \(error.localizedDescription)"
+                polygonKeyError = "The key wasn't changed. Keychain error: \(error.localizedDescription)"
                 // @Observable makes this a computed property, so setting it here runs
                 // this observer again; the flag stops that.
                 revertingKey = true
@@ -65,6 +76,9 @@ final class AppSettings {
         self.secret = secret
         d.register(defaults: ["volume": 0.5, "opacity": 0.85, "showLocalTime": true, "showSeconds": true, "showInfoLine": true,
                               "autoCheckUpdates": true, "autoInstallUpdates": true,
+                              // Omer, 2 Dec: heads-up on at 5 minutes, candle countdown on. Registered
+                              // defaults only apply where nothing is stored, so saved choices stay.
+                              "headsUpMinutes": 5, "candleCountdown": true,
                               "spokenEvents": EventKind.allCases.filter(\.speaksByDefault).map(\.key)])
         volume = d.double(forKey: "volume")
         muted = d.bool(forKey: "muted")
@@ -74,7 +88,11 @@ final class AppSettings {
         showSeconds = d.bool(forKey: "showSeconds")
         showInfoLine = d.bool(forKey: "showInfoLine")
         showCountdown = d.bool(forKey: "showCountdown")
-        candleTickMinutes = d.integer(forKey: "candleTickMinutes")
+        (candleMinutes, candleTick) = Self.migrateCandle(d)
+        candleCountdown = d.bool(forKey: "candleCountdown")
+        headsUpMinutes = HeadsUp.choices.contains(d.integer(forKey: "headsUpMinutes")) ? d.integer(forKey: "headsUpMinutes") : 0
+        // Checked before anything uses them: bad records dropped, ids unique, at most 20.
+        customAlerts = CustomAlert.load(d.data(forKey: "customAlerts"))
         polygonAPIKey = PolygonKey.migrate(defaults: d, store: secret)
         checkWorldHolidays = d.bool(forKey: "checkWorldHolidays")
         autoCheckUpdates = d.bool(forKey: "autoCheckUpdates")
@@ -82,6 +100,26 @@ final class AppSettings {
         hiddenMarkets = Set(d.stringArray(forKey: "hiddenMarkets") ?? [])
         silentEvents = Set(d.stringArray(forKey: "silentEvents") ?? [])
         spokenEvents = Set(d.stringArray(forKey: "spokenEvents") ?? [])
+    }
+
+    /// 0.3.0 kept one number, `candleTickMinutes` (0 = off, 5 or 15). It becomes a
+    /// timeframe and an on/off tick; the old key is left for an older copy to read.
+    static func migrateCandle(_ d: UserDefaults) -> (minutes: Int, tick: Bool) {
+        if d.object(forKey: "candleMinutes") != nil {
+            let m = d.integer(forKey: "candleMinutes")
+            return (Candle.choices.contains(m) ? m : 5, d.bool(forKey: "candleTick"))
+        }
+        let old = d.integer(forKey: "candleTickMinutes")
+        let result = (Candle.choices.contains(old) ? old : 5, old > 0)
+        d.set(result.0, forKey: "candleMinutes")
+        d.set(result.1, forKey: "candleTick")
+        return result
+    }
+
+    /// What the clock's firing and line logic needs from here.
+    var lineOptions: LineOptions {
+        LineOptions(headsUpMinutes: headsUpMinutes, candleMinutes: candleMinutes, candleTick: candleTick,
+                    candleCountdown: candleCountdown, showCountdown: showCountdown, alerts: customAlerts)
     }
 
     func shows(_ market: WorldMarket) -> Bool { !hiddenMarkets.contains(market.id) }

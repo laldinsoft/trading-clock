@@ -57,25 +57,25 @@ struct UpdateInstaller: Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .notAnAppBundle(let p): return "Updates work only for the app itself, not \(p)."
+            case .notAnAppBundle(let p): return "This copy isn't an app bundle (\(p)), so it can't update itself."
             case .translocated:
                 return "macOS is running Trading Clock from a temporary read-only copy. Move it to Applications (or any folder), open it from there, and check again."
             case .notWritable(let folder): return "Trading Clock can't replace itself in \(folder): you don't have permission to change that folder."
             case .download(let why): return "The download failed: \(why)"
             case .tooLarge(let what): return "The download was larger than an update can be (\(what)), so it was stopped."
-            case .badChecksumFile: return "The release's checksum file could not be read."
+            case .badChecksumFile: return "The release's checksum file couldn't be read."
             case .checksumMismatch: return "The download doesn't match the release's checksum, so it wasn't installed."
             case .untrustedDiskImage(let why): return "The disk image isn't signed by Laldinsoft, so it wasn't opened (\(why))."
-            case .mountFailed(let why): return "The disk image could not be opened: \(why)"
+            case .mountFailed(let why): return "The disk image couldn't be opened: \(why)"
             case .noAppInDiskImage: return "The disk image has no Trading Clock app in it."
-            case .untrustedApp(let why): return "The new version isn't signed and notarized as Laldinsoft's, so it wasn't installed (\(why))."
+            case .untrustedApp(let why): return "The new version isn't signed by Laldinsoft and notarized by Apple, so it wasn't installed (\(why))."
             case .gatekeeperRejected(let why): return "Gatekeeper rejected the new version, so it wasn't installed (\(why))."
             case .wrongBundle(let id): return "The disk image holds a different app (\(id)), so it wasn't installed."
             case .versionMismatch(let e, let f): return "The release says \(e) but the app inside is \(f), so it wasn't installed."
             case .notNewer(let v): return "The release (\(v)) isn't newer than this copy."
             case .swapUnsupported(let folder):
                 return "The disk holding \(folder) can't swap apps in one step, so Trading Clock left this copy as it was. Download the new version from GitHub and replace the app by hand."
-            case .replaceFailed(let why): return "The new version could not be put in place, and this copy was left as it was: \(why)"
+            case .replaceFailed(let why): return "The new version couldn't be put in place, so this copy was left as it was: \(why)"
             }
         }
     }

@@ -23,11 +23,22 @@ struct SettingsView: View {
             Section("Sound") {
                 Toggle("Mute everything", isOn: $settings.muted)
                 Slider(value: $settings.volume, in: 0...1) { Text("Volume") }
-                Picker("Candle-close tick", selection: $settings.candleTickMinutes) {
-                    Text("Off").tag(0); Text("Every 5 min").tag(5); Text("Every 15 min").tag(15)
+                Picker("Heads-up", selection: $settings.headsUpMinutes) {
+                    ForEach(HeadsUp.choices, id: \.self) { m in Text(m == 0 ? "Off" : "\(m) min before").tag(m) }
                 }
-                Text("A soft tick at each candle close during regular hours.").font(.caption).foregroundStyle(.secondary)
+                Text("A soft double tick before the open, the close and the after-hours close, and a countdown on the session line.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
+            Section("Candles") {
+                Picker("Timeframe", selection: $settings.candleMinutes) {
+                    ForEach(Candle.choices, id: \.self) { m in Text(m == 60 ? "1 hour" : "\(m) min").tag(m) }
+                }
+                Toggle("Tick at each candle close", isOn: $settings.candleTick)
+                Toggle("Count down to the candle close", isOn: $settings.candleCountdown)
+                Text("Regular hours only. Candles count from the 09:30 open, and the last one ends at the close. The countdown shows on the session line from 10:00, once the opening range is done.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            AlertsSection(settings: settings, sounds: model.sounds)
             Section("Events") {
                 Grid(alignment: .leading, verticalSpacing: 6) {
                     GridRow {
@@ -99,7 +110,7 @@ struct SettingsView: View {
                     Button("Check now") { Task { await model.sync.refresh() } }.controlSize(.small)
                         .disabled(settings.polygonAPIKey.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
-                Text("Polygon's free plan lists closures and early closes as the exchange announces them. The key is kept in your Keychain on this Mac and checked at launch and every six hours. Clearing it drops the closures it found.")
+                Text("Polygon's free plan lists closures and early closes as the exchange announces them. The app checks it at launch and every six hours. The key is kept in this Mac's Keychain; clearing it drops the closures it found.")
                     .font(.caption).foregroundStyle(.secondary)
                 LabeledContent("Manual overrides") {
                     VStack(alignment: .trailing, spacing: 4) {
@@ -123,7 +134,7 @@ struct SettingsView: View {
                     Spacer()
                     Button("Check now") { Task { await updater.check(userInitiated: true) } }.controlSize(.small)
                 }
-                Text("Looks for a new version on GitHub at launch and once a day. Automatic installs wait until outside regular hours and at least ten minutes from a bell, and the clock reopens by itself. A download installs only if it carries Laldinsoft's signature and Apple's notarization.")
+                Text("Checks this app's GitHub releases at launch and once a day. An automatic install waits until outside regular hours and at least ten minutes from any bell, then the clock reopens by itself. A new version installs only if it is signed by Laldinsoft and notarized by Apple.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

@@ -12,10 +12,10 @@ final class ClockModel {
     private(set) var phase: SessionPhase = .closed
     private(set) var timeText = "00:00:00"
     private(set) var localTimeText = "00:00"
-    /// "Open in 12:34", for the optional countdown.
-    private(set) var countdownLine = ""
-    /// "Pre-market", "Closed · Thanksgiving Day", "Open · Early close 13:00".
-    private(set) var statusLine = ""
+    /// The line under the clock when the opening-range bar isn't showing: the session
+    /// ("Pre-market · Early close 13:00"), or a countdown ("Open in 4:59", "5m closes in
+    /// 2:13", "CPI in 3:00"). Decided by `ClockLogic.sessionLine`.
+    private(set) var line = SessionLine(lead: "", kind: .status)
     private(set) var nextBoundary: MarketEvent?
     private(set) var range: RangeProgress?
     /// The event that just fired; cleared a few seconds later so the view can flash it.
@@ -197,8 +197,8 @@ final class ClockModel {
         holidayName = session == nil && !day.isWeekend ? calendar.holidayName(day) : nil
         range = session.flatMap { RangeProgress(open: $0.open, now: now) }
         nextBoundary = calendar.nextBoundary(after: now)
-        countdownLine = nextBoundary.map { Countdown.line(to: $0, from: now) } ?? ""
-        statusLine = ClockLogic.status(phase: phase, session: session, day: day, holiday: holidayName)
+        let options = settings.lineOptions
+        line = ClockLogic.sessionLine(at: now, calendar: calendar, options: options)
         // The chips change on whole minutes (their times and minute countdowns), so they
         // are rebuilt once a minute, and at once when the calendar or the settings change.
         let minute = Int(floor(now.timeIntervalSince1970 / 60))
@@ -209,12 +209,18 @@ final class ClockModel {
 
         // Nothing rings for time asleep or skipped by a simulation jump (the cursor is
         // reset then); a late tick while running still rings what it covered.
-        let calendar = self.calendar, candle = settings.candleTickMinutes
-        let fired = cursor.advance(to: now) { ClockLogic.firings(after: $0, through: $1, calendar: calendar, candleMinutes: candle) }
+        let calendar = self.calendar
+        let fired = cursor.advance(to: now) { ClockLogic.firings(after: $0, through: $1, calendar: calendar, options: options) }
         for firing in fired {
             switch firing {
             case .event(let kind): fire(kind)
             case .candleTick: sounds.candleTick()
+            case .headsUp(let kind):
+                NSLog("Trading Clock: heads-up for %@", kind.title)
+                sounds.headsUp()
+            case .alert(let a):
+                NSLog("Trading Clock: alert %@", a.title)
+                sounds.alert(a)
             }
         }
     }

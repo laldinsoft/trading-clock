@@ -26,40 +26,23 @@ struct ClockView: View {
                         .frame(height: layout.info)
                 }
             }
+            .offset(y: -layout.lift)
             .padding(.horizontal, layout.padding)
             .frame(width: geo.size.width, height: geo.size.height)
         }
         .background(Theme.background.opacity(settings.opacity))
-        .overlay(alignment: .topTrailing) {
-            if showsSimulation {
-                // Hard to miss: a red frame round the whole clock, and the badge says when
-                // real time comes back.
-                GeometryReader { geo in
-                    let size = max(9, min(geo.size.height * 0.11, 15))
-                    Text(simulationBadge)
-                        .font(.system(size: size, weight: .bold).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, size * 0.5).padding(.vertical, size * 0.15)
-                        .background(Self.simulationRed, in: Capsule())
-                        .padding(5)
-                        .frame(width: geo.size.width, height: geo.size.height, alignment: .topTrailing)
-                }
-            }
-        }
         .overlay {
+            // Hard to miss: a red frame round the whole clock. The badge is on the row.
             if showsSimulation {
-                RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Self.simulationRed, lineWidth: 2)
+                RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(SimulationBadge.red, lineWidth: 2)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
-    private static let simulationRed = Color(hex: 0xE06060)
     private var showsSimulation: Bool { model.isSimulating && !model.hidesSimulationBadge }
-    /// "SIM 0:25" while a one-off simulation counts down to real time; "SIM" in a tour.
-    private var simulationBadge: String {
-        model.simulationSecondsLeft.map { "SIM \(Countdown.format(Double($0)))" } ?? "SIM"
-    }
+    /// On the session row (or before the range bar); with the row turned off, the frame alone.
+    private var badge: SimulationBadge? { showsSimulation ? SimulationBadge(secondsLeft: model.simulationSecondsLeft) : nil }
 
     private var digitColor: Color {
         model.isSimulating ? Theme.digits(for: model.phase).opacity(0.9) : Theme.digits(for: model.phase)
@@ -69,10 +52,14 @@ struct ClockView: View {
 
     private func localTime(_ layout: Layout) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("LOCAL")
-                .font(.system(size: layout.digit * 0.13, weight: .semibold))
-                .tracking(1)
-                .foregroundStyle(Theme.secondary.opacity(0.7))
+            // Below the row floor the label would be about 3 pt; the small grey time reads
+            // as local without it (fable's change 2).
+            if !layout.floored {
+                Text("LOCAL")
+                    .font(.system(size: layout.digit * 0.13, weight: .semibold))
+                    .tracking(1)
+                    .foregroundStyle(Theme.secondary.opacity(0.7))
+            }
             Text(model.localTimeText)
                 .font(.system(size: layout.digit * 0.28, weight: .regular).monospacedDigit())
                 .foregroundStyle(Theme.secondary)
@@ -84,73 +71,71 @@ struct ClockView: View {
     @ViewBuilder
     private func infoLine(_ layout: Layout) -> some View {
         if let range = model.range {
-            RangeBar(progress: range, height: layout.info)
-        } else {
-            HStack(spacing: layout.info * 0.5) {
-                sessionText(layout).layoutPriority(1)
-                if !model.worldChips.isEmpty {
-                    Spacer(minLength: 0)
-                    // Drop the countdowns, then the chips, before squeezing the session line.
-                    ViewThatFits(in: .horizontal) {
-                        chipRow(layout, countdowns: true)
-                        chipRow(layout, countdowns: false)
-                        Color.clear.frame(width: 0, height: 0)
-                    }
+            // A simulation's badge sits before the bar; the bar takes the rest (fable's change 5).
+            HStack(spacing: 0) {
+                if let badge {
+                    SimulationBadge.View(text: layout.floored ? badge.short : badge.long, size: layout.chipSize)
+                    Spacer().frame(width: layout.info * 0.35)
                 }
+                RangeBar(progress: range, height: layout.info)
             }
-        }
-    }
-
-    @ViewBuilder
-    private func sessionText(_ layout: Layout) -> some View {
-        if settings.showCountdown {
-            Text(model.countdownLine)
-                .foregroundStyle(Theme.secondary)
-                .font(.system(size: layout.info * 0.62, weight: .medium).monospacedDigit())
-                .lineLimit(1)
-                .minimumScaleFactor(0.4)
         } else {
-            Text(model.statusLine)
-                .foregroundStyle(Theme.digits(for: model.phase).opacity(0.55))
-                .font(.system(size: layout.info * 0.58, weight: .semibold))
-                .tracking(layout.info * 0.04)
-                .lineLimit(1)
-                .minimumScaleFactor(0.4)
+            SessionRow(line: model.line, phase: model.phase, chips: model.worldChips, layout: layout, badge: badge)
         }
-    }
-
-    private func chipRow(_ layout: Layout, countdowns: Bool) -> some View {
-        HStack(spacing: layout.info * 0.25) {
-            ForEach(model.worldChips) { chip in
-                MarketChip(chip: chip, size: layout.info * 0.40, showsCountdown: countdowns)
-            }
-        }
-        .fixedSize()
     }
 
     /// Font and row sizes derived from the window so the clock fills whatever size it is given.
+    /// Below about 300 pt wide the row would be too small to read, so it has floors: the row
+    /// 15 pt, its text 10 pt, chip text 9 pt; the digits give up the height (designer's
+    /// spec §1, with fable's change 1 tucking the row up and keeping 3 pt under it).
     struct Layout {
         let digit: CGFloat, info: CGFloat, gap: CGFloat, padding: CGFloat
+        /// How far the whole stack moves up so the row clears the bottom edge.
+        let lift: CGFloat
+        /// The row floor is in force.
+        let floored: Bool
+
+        /// The phase word, the countdown lead and the chips; the gap between line and chips.
+        var statusSize: CGFloat { max(10, info * 0.58) }
+        var countdownSize: CGFloat { max(10, info * 0.62) }
+        var chipSize: CGFloat { max(9, info * 0.40) }
+        var rowGap: CGFloat { max(8, info * 0.5) }
+
         init(size: CGSize, showInfo: Bool, showLocal: Bool, showSeconds: Bool) {
             // Width in ems the time needs: eight monospaced glyphs (six digits + two colons) and the local block.
             let ems: CGFloat = (showSeconds ? 4.1 : 2.6) + (showLocal ? 1.1 : 0)
             let infoShare: CGFloat = showInfo ? 0.32 : 0
             let byHeight = size.height * 0.92 / (1.05 + infoShare)
             let byWidth = (size.width - 24) / ems
-            digit = max(12, min(byHeight, byWidth))
-            info = showInfo ? digit * 0.28 : 0
-            gap = showInfo ? digit * 0.02 : 0
+            var d = max(12, min(byHeight, byWidth))
+            var i = showInfo ? d * 0.28 : 0
+            var g = showInfo ? d * 0.02 : 0
+            var up: CGFloat = 0
+            let fl = showInfo && i < 15
+            if fl {
+                let tuck = min(3, 15 - i)                              // how far the row moves up under the digits
+                d = max(12, min(byWidth, (size.height - 15) / 1.21))   // SF's 1.19 line plus the 0.02 gap
+                i = 15
+                g = d * 0.02 - tuck
+                let spare = (size.height - (d * 1.19 + g + i)) / 2     // margin under the row when centred
+                up = max(0, 3 - spare)                                 // keep 3 pt under the row
+            }
+            digit = d; info = i; gap = g; lift = up; floored = fl
             padding = 12
         }
     }
 }
 
 /// "● LDN closes 11:30 · 3h 15m". A filled dot when open, a ring at Tokyo's lunch,
-/// and the whole chip faded when closed.
+/// and the whole chip faded when closed. Narrower forms drop the countdown ("● LDN
+/// closes 11:30"), then the label ("● LDN").
 struct MarketChip: View {
     let chip: WorldChip
     let size: CGFloat
-    let showsCountdown: Bool
+    let form: SessionLine.Rung.Chips
+
+    private var showsCountdown: Bool { form == .full }
+    private var showsLabel: Bool { form == .full || form == .label }
 
     var body: some View {
         let color = Theme.market(chip.id)
@@ -165,7 +150,7 @@ struct MarketChip: View {
             }
             .frame(width: size * 0.5, height: size * 0.5)
             Text(chip.id).fontWeight(.bold).tracking(size * 0.08)
-            + Text(" \(chip.label)")
+            + Text(showsLabel ? " \(chip.label)" : "")
             + Text(showsCountdown && chip.countdown != nil ? " · \(chip.countdown!)" : "")
         }
         .font(.system(size: size, weight: .medium).monospacedDigit())
@@ -174,7 +159,7 @@ struct MarketChip: View {
         .padding(.horizontal, size * 0.65)
         .padding(.vertical, size * 0.25)
         .background(open ? color.opacity(0.14) : Color.white.opacity(0.03), in: Capsule())
-        .opacity(chip.state == .closed ? 0.6 : 1)
+        .opacity(chip.state == .closed ? 0.85 : 1)  // was 0.6: 2.90 → 4.47 contrast (fable's change 3)
     }
 }
 

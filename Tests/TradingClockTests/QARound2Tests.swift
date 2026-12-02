@@ -28,7 +28,7 @@ final class PolygonKeyPersistenceTests: XCTestCase {
         store.fails = true
         s.polygonAPIKey = "new-key"
         XCTAssertEqual(s.polygonAPIKey, "", "the field keeps the last saved value")
-        XCTAssertTrue(s.polygonKeyError?.hasPrefix("Couldn't save the key: ") == true, s.polygonKeyError ?? "nil")
+        XCTAssertTrue(s.polygonKeyError?.hasPrefix("The key wasn't changed. Keychain error: ") == true, s.polygonKeyError ?? "nil")
         XCTAssertNil(d.string(forKey: PolygonKey.legacyDefaultsKey), "no plain-text fallback")
         store.fails = false
         XCTAssertEqual(launch(store).polygonAPIKey, "")

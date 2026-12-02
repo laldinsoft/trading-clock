@@ -6,6 +6,10 @@ public enum Firing: Equatable, Sendable {
     case event(EventKind)
     /// The soft tick at a candle close during regular hours.
     case candleTick
+    /// The chosen lead before the open, the close or the after-hours close.
+    case headsUp(EventKind)
+    /// One of the user's own alerts, at its time.
+    case alert(CustomAlert)
 }
 
 /// What fires between two ticks, and what the session line says. Kept out of the app
@@ -13,8 +17,6 @@ public enum Firing: Equatable, Sendable {
 public enum ClockLogic {
     /// While running continuously, a bell up to this late (inclusive) still rings; older
     /// is stale and stays silent. Time asleep is handled by `FiringCursor`: nothing rings for it.
-    /// Anything later than one tick but sooner than this still rings, so a delayed timer
-    /// (App Nap, a busy main thread) no longer drops a bell.
     public static let maxLateness: TimeInterval = 60
 
     /// What to sound for the time that passed from `previous` (exclusive) to `now`
@@ -22,17 +24,31 @@ public enum ClockLogic {
     /// sounded, and at most once.
     public static func firings(after previous: Date, through now: Date, calendar: NYSECalendar,
                                candleMinutes: Int) -> [Firing] {
+        firings(after: previous, through: now, calendar: calendar, options: LineOptions(candleMinutes: candleMinutes, candleTick: true))
+    }
+
+    /// Everything that sounds in `(previous, now]`, in this order: session bells,
+    /// heads-ups, the user's alerts; and the candle tick only when none of those did.
+    public static func firings(after previous: Date, through now: Date, calendar: NYSECalendar,
+                               options: LineOptions) -> [Firing] {
         guard now > previous else { return [] }
         // "Up to a minute late" includes exactly a minute: the window's lower end is
         // exclusive, so it sits just below `now - maxLateness`.
         let oldest = now.addingTimeInterval(-maxLateness)
         let from = previous >= oldest ? previous : oldest.addingTimeInterval(-0.001)
-        let events = calendar.events(after: from, through: now)
-        if !events.isEmpty { return events.map { .event($0.kind) } }
-        if candleMinutes > 0, candleClose(after: from, through: now, calendar: calendar, minutes: candleMinutes) != nil {
-            return [.candleTick]
+        var out: [Firing] = calendar.events(after: from, through: now).map { .event($0.kind) }
+        if options.headsUpMinutes > 0 {
+            let lead = Double(options.headsUpMinutes) * 60
+            out += calendar.events(after: from.addingTimeInterval(lead), through: now.addingTimeInterval(lead), stages: [])
+                .filter { HeadsUp.kinds.contains($0.kind) }
+                .map { .headsUp($0.kind) }
         }
-        return []
+        out += options.alerts.flatMap { a in a.times(after: from, through: now, calendar: calendar).map { _ in Firing.alert(a) } }
+        if out.isEmpty, options.candleTick, options.candleMinutes > 0,
+           candleClose(after: from, through: now, calendar: calendar, minutes: options.candleMinutes) != nil {
+            out.append(.candleTick)
+        }
+        return out
     }
 
     /// The latest candle close in `(from, to]`: every `minutes` from the open, strictly
