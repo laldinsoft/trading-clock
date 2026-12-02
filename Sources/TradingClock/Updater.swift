@@ -3,64 +3,100 @@ import Foundation
 import Observation
 import TradingClockCore
 
+/// What the updater needs from the outside, so its order of operations can be tested
+/// with stand-ins.
+@MainActor
+protocol UpdateBackend: AnyObject {
+    func fetchRelease() async throws -> ReleaseInfo
+    /// Download, verify and stage; the installed app is untouched.
+    func prepare(_ release: ReleaseInfo, current: AppVersion?) async throws -> UpdateInstaller.Staged
+    /// Re-verify and swap in one step. Synchronous: called right after the final go-ahead.
+    func commit(_ staged: UpdateInstaller.Staged) throws
+    func discard(_ staged: UpdateInstaller.Staged, committed: Bool)
+    func checkReplaceable() throws
+    func relaunch()
+}
+
+/// Asks before anything visible happens; replaced in tests.
+@MainActor
+protocol UpdatePrompts: AnyObject {
+    func inform(_ title: String, _ text: String)
+    /// True to install now.
+    func offer(_ release: ReleaseInfo, current: AppVersion?) -> Bool
+}
+
 /// Checks GitHub Releases for a newer Trading Clock at launch and about once a day,
-/// and with "Check for Updates…". With automatic installs on, a newer release is
-/// installed over the running copy and the clock relaunches, but only outside regular
-/// hours and never within ten minutes of a bell. Every install is verified first
-/// (see `UpdateInstaller`).
+/// and with "Check for Updates…".
+///
+/// One operation at a time: a check or an install holds `busy`, and the other waits
+/// its turn (it is refused, not queued). An automatic install prepares in the
+/// background, then asks again, on the main actor and with nothing awaited in between,
+/// whether it may swap and relaunch: automatic installs still on, no simulation or
+/// tour, outside regular hours and not within ten minutes of any bell. If not, the
+/// verified update stays staged and goes in at the next quiet moment. A manual install
+/// goes ahead whenever the user says.
 @Observable
 @MainActor
 final class Updater {
     enum State: Equatable {
-        case idle, checking, upToDate, available(AppVersion), installing(AppVersion), failed(String)
+        case idle, checking, upToDate, available(AppVersion), downloading(AppVersion), ready(AppVersion), failed(String)
     }
 
     private(set) var state: State = .idle
     private(set) var lastChecked: Date? { didSet { defaults.set(lastChecked, forKey: "lastUpdateCheck") } }
-    /// A newer release waiting to be installed.
+    /// A newer release found by the last check.
     private(set) var pending: ReleaseInfo?
+    /// A newer release downloaded and verified, waiting for a quiet moment (or a click).
+    private(set) var staged: UpdateInstaller.Staged?
+    /// A check or an install is running.
+    private(set) var busy = false
 
-    let current = AppVersion(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
-    private let settings: AppSettings
-    private let model: ClockModel
+    let current: AppVersion?
     private let defaults: UserDefaults
-    private let feed: URL
+    private let backend: UpdateBackend
+    private let prompts: UpdatePrompts
+    /// Whether automatic checks and installs are on.
+    var autoCheck: () -> Bool
+    var autoInstall: () -> Bool
+    /// Outside regular hours, no simulation or tour, ten minutes clear of any bell.
+    var isQuiet: () -> Bool
     private var timer: Timer?
-    private var installer: UpdateInstaller
 
-    init(settings: AppSettings, model: ClockModel, defaults: UserDefaults = .standard) {
-        self.settings = settings
-        self.model = model
+    init(backend: UpdateBackend, prompts: UpdatePrompts, current: AppVersion?, defaults: UserDefaults = .standard,
+         autoCheck: @escaping () -> Bool, autoInstall: @escaping () -> Bool, isQuiet: @escaping () -> Bool) {
+        self.backend = backend
+        self.prompts = prompts
+        self.current = current
         self.defaults = defaults
-        feed = Self.feedURL()
-        installer = UpdateInstaller()
+        self.autoCheck = autoCheck
+        self.autoInstall = autoInstall
+        self.isQuiet = isQuiet
         lastChecked = defaults.object(forKey: "lastUpdateCheck") as? Date
-        installer.userAgent = "TradingClock/\(current?.description ?? "unknown")"
     }
 
-    /// `--update-feed <url>` points a debug build at a local feed (a file URL to JSON in
-    /// the shape of GitHub's `releases/latest`). Release builds always use GitHub.
-    private static func feedURL() -> URL {
-        #if DEBUG
-        let args = CommandLine.arguments
-        if let i = args.firstIndex(of: "--update-feed"), i + 1 < args.count {
-            let s = args[i + 1]
-            return URL(string: s).flatMap { $0.scheme == nil ? nil : $0 } ?? URL(fileURLWithPath: s)
-        }
-        #endif
-        return UpdateFeed.latestURL
+    /// The app's own updater: GitHub, the real installer, alerts, the clock's calendar.
+    static func live(settings: AppSettings, model: ClockModel) -> Updater {
+        let current = AppVersion(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
+        return Updater(
+            backend: LiveUpdateBackend(current: current), prompts: AlertPrompts(), current: current,
+            autoCheck: { settings.autoCheckUpdates },
+            autoInstall: { settings.autoCheckUpdates && settings.autoInstallUpdates },
+            isQuiet: {
+                guard !model.isSimulating, !model.isTouring else { return false }
+                return UpdateTiming.isQuiet(at: Date(), calendar: model.calendar)
+            })
     }
 
     var statusText: String {
         let checked = lastChecked.map { " · checked \($0.formatted(date: .abbreviated, time: .shortened))" } ?? ""
         switch state {
-        case .idle: return settings.autoCheckUpdates ? "Version \(current?.description ?? "?")\(checked)" : "Automatic checks are off\(checked)"
+        case .idle: return autoCheck() ? "Version \(current?.description ?? "?")\(checked)" : "Automatic checks are off\(checked)"
         case .checking: return "Checking…"
         case .upToDate: return "Up to date (\(current?.description ?? "?"))\(checked)"
-        case .available(let v):
-            return settings.autoInstallUpdates && settings.autoCheckUpdates
-                ? "Version \(v) will install when the market is quiet\(checked)" : "Version \(v) is available\(checked)"
-        case .installing(let v): return "Installing \(v)…"
+        case .available(let v): return "Version \(v) is available\(checked)"
+        case .downloading(let v): return "Downloading \(v)…"
+        case .ready(let v):
+            return autoInstall() ? "Version \(v) is ready and will install when the market is quiet" : "Version \(v) is ready to install"
         case .failed(let why): return "Failed: \(why)"
         }
     }
@@ -69,108 +105,121 @@ final class Updater {
 
     func start() {
         timer?.invalidate()
-        // Every few minutes: is a daily check due, and is a waiting update clear to go in?
-        timer = Timer.scheduledTimer(withTimeInterval: 5 * 60, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.tick() }
+        // Every minute: install a staged update if the moment is quiet; otherwise, is a
+        // daily check due?
+        timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.tick() }
         }
         // At launch, once the clock has settled.
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
-            guard let self, self.settings.autoCheckUpdates else { return }
+            guard let self, self.autoCheck() else { return }
             Task { await self.check(userInitiated: false) }
         }
     }
 
-    private func tick() {
-        guard settings.autoCheckUpdates else { return }
-        if UpdateTiming.checkIsDue(last: lastChecked, now: Date()) {
-            Task { await check(userInitiated: false) }
-        } else {
-            installIfQuiet()
+    func tick() async {
+        guard !busy else { return }
+        if staged != nil {
+            commitIfAllowed(userInitiated: false)
+        } else if autoCheck(), UpdateTiming.checkIsDue(last: lastChecked, now: Date()) {
+            await check(userInitiated: false)
         }
     }
 
-    private var isQuiet: Bool {
-        guard !model.isSimulating, !model.isTouring else { return false }
-        let real = Date()
-        let next = model.calendar.nextBoundary(after: real).map { $0.time.timeIntervalSince(real) }
-        return UpdateTiming.isQuiet(phase: model.calendar.phase(at: real), secondsToNextBoundary: next)
-    }
+    // MARK: Check
 
-    private func installIfQuiet() {
-        guard let pending, settings.autoCheckUpdates, settings.autoInstallUpdates, isQuiet else { return }
-        Task { await install(pending, userInitiated: false) }
-    }
-
-    // MARK: Check and install
-
-    /// "Check for Updates…" passes `userInitiated`, and gets an answer either way.
+    /// "Check for Updates…" passes `userInitiated` and gets an answer either way.
     func check(userInitiated: Bool) async {
-        if case .checking = state { return }
-        if case .installing = state { return }
+        if staged != nil {
+            // Already downloaded and verified: offer it rather than fetch again.
+            if userInitiated, !busy, let release = pending, prompts.offer(release, current: current) {
+                commitIfAllowed(userInitiated: true)
+            }
+            return
+        }
+        guard !busy else {
+            if userInitiated { prompts.inform("Trading Clock is already checking or installing.", "Try again in a moment.") }
+            return
+        }
+        busy = true
         state = .checking
+        var offerNow: ReleaseInfo?
         do {
-            let release = try await installer.fetchRelease(from: feed)
+            let release = try await backend.fetchRelease()
             lastChecked = Date()
-            guard let current, release.version > current else {
+            if let current, release.version > current {
+                pending = release
+                state = .available(release.version)
+                if userInitiated { offerNow = release }
+            } else {
                 pending = nil
                 state = .upToDate
-                if userInitiated { alert("Trading Clock is up to date.", "You have version \(self.current?.description ?? "?"), the latest.") }
-                return
-            }
-            pending = release
-            state = .available(release.version)
-            if userInitiated {
-                offer(release)
-            } else {
-                installIfQuiet()
+                if userInitiated { prompts.inform("Trading Clock is up to date.", "You have version \(current?.description ?? "?"), the latest.") }
             }
         } catch {
-            if !userInitiated { lastChecked = Date() }  // don't retry a failing feed every few minutes
+            if !userInitiated { lastChecked = Date() }  // don't retry a failing feed every minute
             state = .failed(error.localizedDescription)
-            if userInitiated { alert("Couldn't check for updates.", error.localizedDescription) }
+            if userInitiated { prompts.inform("Couldn't check for updates.", error.localizedDescription) }
+        }
+        busy = false
+
+        if let release = offerNow {
+            if prompts.offer(release, current: current) { await install(release, userInitiated: true) }
+        } else if pending != nil, !userInitiated, autoInstall() {
+            // Download and verify now; the swap waits for a quiet moment.
+            await install(pending!, userInitiated: false)
         }
     }
 
-    /// Installs the waiting update now, from the menu.
-    func installPending() {
+    // MARK: Install
+
+    /// "Install … and Relaunch" from the menu.
+    func installPending() async {
+        if staged != nil { commitIfAllowed(userInitiated: true); return }
         guard let pending else { return }
-        Task { await install(pending, userInitiated: true) }
+        await install(pending, userInitiated: true)
     }
 
-    private func offer(_ release: ReleaseInfo) {
-        let a = NSAlert()
-        a.messageText = "Trading Clock \(release.version) is available."
-        a.informativeText = "You have \(current?.description ?? "an older version"). It installs over this copy and the clock reopens in a moment."
-        a.addButton(withTitle: "Install and Relaunch")
-        a.addButton(withTitle: "Not Now")
-        if release.page != nil { a.addButton(withTitle: "Release Notes") }
-        NSApp.activate(ignoringOtherApps: true)
-        switch a.runModal() {
-        case .alertFirstButtonReturn: Task { await install(release, userInitiated: true) }
-        case .alertThirdButtonReturn: if let page = release.page { NSWorkspace.shared.open(page) }
-        default: break
-        }
-    }
-
-    private func install(_ release: ReleaseInfo, userInitiated: Bool) async {
-        if case .installing = state { return }
-        let app = Bundle.main.bundleURL
+    /// Downloads, verifies and stages `release`, then commits it if allowed.
+    func install(_ release: ReleaseInfo, userInitiated: Bool) async {
+        guard !busy, staged == nil else { return }
+        busy = true
         do {
-            try UpdateInstaller.checkReplaceable(app)
+            try backend.checkReplaceable()
+            state = .downloading(release.version)
+            let s = try await backend.prepare(release, current: current)
+            staged = s
+            state = .ready(s.version)
         } catch {
+            busy = false
             fail(error, userInitiated: userInitiated)
             return
         }
-        state = .installing(release.version)
-        let installer = self.installer, current = self.current
+        busy = false
+        commitIfAllowed(userInitiated: userInitiated)
+    }
+
+    /// The last gate, on the main actor with nothing awaited before the swap: an
+    /// automatic install goes in only if it is still allowed now.
+    func commitIfAllowed(userInitiated: Bool) {
+        guard let s = staged, !busy else { return }
+        if !userInitiated {
+            guard autoInstall(), isQuiet() else { state = .ready(s.version); return }
+        }
+        busy = true
         do {
-            _ = try await Task.detached { try await installer.install(release, over: app, current: current) }.value
+            try backend.commit(s)
         } catch {
+            busy = false
+            backend.discard(s, committed: false)
+            staged = nil
             fail(error, userInitiated: userInitiated)
             return
         }
-        NSLog("Trading Clock: installed %@, relaunching", release.version.description)
-        Self.relaunch(app)
+        backend.discard(s, committed: true)
+        staged = nil
+        NSLog("Trading Clock: installed %@, relaunching", s.version.description)
+        backend.relaunch()
     }
 
     private func fail(_ error: Error, userInitiated: Bool) {
@@ -178,8 +227,16 @@ final class Updater {
         NSLog("Trading Clock: update failed: %@", error.localizedDescription)
         // An automatic install that can't happen stops trying until the next check.
         pending = nil
-        if userInitiated { alert("The update wasn't installed.", error.localizedDescription) }
+        if userInitiated { prompts.inform("The update wasn't installed.", error.localizedDescription) }
     }
+
+    /// Removes a staged update the app no longer needs (at quit).
+    func discardStaged() {
+        if let staged { backend.discard(staged, committed: false) }
+        staged = nil
+    }
+
+    // MARK: Relaunch
 
     /// Opens the app at `url` once this process has exited, then quits.
     static func relaunch(_ url: URL) {
@@ -200,12 +257,75 @@ final class Updater {
         try p.run()
         return p
     }
+}
 
-    private func alert(_ title: String, _ text: String) {
+// MARK: The real thing
+
+@MainActor
+final class LiveUpdateBackend: UpdateBackend {
+    private var installer = UpdateInstaller()
+    private let feed: URL
+    private let app = Bundle.main.bundleURL
+
+    init(current: AppVersion?) {
+        installer.userAgent = "TradingClock/\(current?.description ?? "unknown")"
+        feed = Self.feedURL()
+    }
+
+    /// `--update-feed <url>` points a debug build at a local feed (a file URL to JSON in
+    /// the shape of GitHub's `releases/latest`). Release builds always use GitHub.
+    private static func feedURL() -> URL {
+        #if DEBUG
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--update-feed"), i + 1 < args.count {
+            let s = args[i + 1]
+            return URL(string: s).flatMap { $0.scheme == nil ? nil : $0 } ?? URL(fileURLWithPath: s)
+        }
+        #endif
+        return UpdateFeed.latestURL
+    }
+
+    func fetchRelease() async throws -> ReleaseInfo {
+        let installer = self.installer, feed = self.feed
+        return try await Task.detached { try await installer.fetchRelease(from: feed) }.value
+    }
+
+    func prepare(_ release: ReleaseInfo, current: AppVersion?) async throws -> UpdateInstaller.Staged {
+        let installer = self.installer, app = self.app
+        return try await Task.detached { try await installer.prepare(release, over: app, current: current) }.value
+    }
+
+    func commit(_ staged: UpdateInstaller.Staged) throws { try installer.commit(staged) }
+    func discard(_ staged: UpdateInstaller.Staged, committed: Bool) { UpdateInstaller.discard(staged, committed: committed) }
+    func checkReplaceable() throws { try UpdateInstaller.checkReplaceable(app) }
+    func relaunch() { Updater.relaunch(app) }
+}
+
+@MainActor
+final class AlertPrompts: UpdatePrompts {
+    func inform(_ title: String, _ text: String) {
         let a = NSAlert()
         a.messageText = title
         a.informativeText = text
         NSApp.activate(ignoringOtherApps: true)
         a.runModal()
+    }
+
+    func offer(_ release: ReleaseInfo, current: AppVersion?) -> Bool {
+        let a = NSAlert()
+        a.messageText = "Trading Clock \(release.version) is available."
+        a.informativeText = "You have \(current?.description ?? "an older version"). It installs over this copy and the clock reopens in a moment."
+        a.addButton(withTitle: "Install and Relaunch")
+        a.addButton(withTitle: "Not Now")
+        a.addButton(withTitle: "Release Notes")
+        NSApp.activate(ignoringOtherApps: true)
+        switch a.runModal() {
+        case .alertFirstButtonReturn: return true
+        case .alertThirdButtonReturn:
+            // Built from the repository and the validated tag; never a URL from the feed.
+            NSWorkspace.shared.open(release.page)
+            return false
+        default: return false
+        }
     }
 }

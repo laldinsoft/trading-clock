@@ -42,10 +42,24 @@ public struct ReleaseInfo: Equatable, Sendable {
     public let tag: String
     public let diskImage: URL
     public let checksum: URL
-    public let page: URL?
+    /// The image's size as the feed declares it, if it does. Only used to refuse early;
+    /// the download itself is capped whatever this says.
+    public let diskImageSize: Int?
+    /// The release's page on GitHub, built from the repository and the validated tag.
+    /// The feed's own `html_url` is never used.
+    public let page: URL
 
     public static let diskImageName = "TradingClock.dmg"
     public static let checksumName = "TradingClock.dmg.sha256"
+}
+
+/// The most the updater will read of each thing it downloads. Today's image is about
+/// 1.4 MB; the caps leave plenty of room and stop a broken or hostile server from
+/// filling memory or the disk before the signature check could refuse it.
+public enum UpdateLimits {
+    public static let feedBytes = 1 << 20           // 1 MiB of release JSON
+    public static let checksumBytes = 4 << 10       // 4 KiB for one shasum line
+    public static let diskImageBytes = 32 << 20     // 32 MiB, over 20 times today's image
 }
 
 public enum UpdateFeed {
@@ -56,41 +70,58 @@ public enum UpdateFeed {
     public static let releasesPage = URL(string: "https://github.com/laldinsoft/trading-clock/releases/latest")!
 
     public enum ParseError: Error, Equatable, LocalizedError {
-        case notARelease, badVersion(String), missingAsset(String)
+        case notARelease, badVersion(String), missingAsset(String), tooLarge(String)
         public var errorDescription: String? {
             switch self {
             case .notARelease: return "The release feed could not be read."
             case .badVersion(let tag): return "The latest release has no plain version number (\(tag))."
             case .missingAsset(let name): return "The latest release has no \(name)."
+            case .tooLarge(let name): return "The latest release's \(name) is larger than an update can be."
             }
         }
     }
 
     private struct Wire: Decodable {
-        struct Asset: Decodable { let name: String; let browser_download_url: String }
+        struct Asset: Decodable { let name: String; let browser_download_url: String; let size: Int? }
         let tag_name: String
         let draft: Bool?
         let prerelease: Bool?
-        let html_url: String?
         let assets: [Asset]
     }
 
-    public static func parse(_ data: Data) throws -> ReleaseInfo {
-        guard let wire = try? JSONDecoder().decode(Wire.self, from: data), wire.draft != true, wire.prerelease != true else {
+    /// Reads GitHub's `releases/latest`. Assets must be `https`; `allowFileAssets` is for
+    /// tests and debug builds pointed at a local feed.
+    public static func parse(_ data: Data, allowFileAssets: Bool = false) throws -> ReleaseInfo {
+        guard data.count <= UpdateLimits.feedBytes,
+              let wire = try? JSONDecoder().decode(Wire.self, from: data), wire.draft != true, wire.prerelease != true else {
             throw ParseError.notARelease
         }
-        guard let version = AppVersion(wire.tag_name) else { throw ParseError.badVersion(wire.tag_name) }
-        func asset(_ name: String) throws -> URL {
+        guard let version = AppVersion(wire.tag_name), let page = releasePage(tag: wire.tag_name) else {
+            throw ParseError.badVersion(wire.tag_name)
+        }
+        let schemes = allowFileAssets ? ["https", "file"] : ["https"]
+        func asset(_ name: String) throws -> Wire.Asset {
             guard let a = wire.assets.first(where: { $0.name == name }), let url = URL(string: a.browser_download_url),
-                  ["https", "file"].contains(url.scheme?.lowercased() ?? "") else {
+                  schemes.contains(url.scheme?.lowercased() ?? ""), url.scheme == "file" || url.host?.isEmpty == false else {
                 throw ParseError.missingAsset(name)
             }
-            return url
+            return a
         }
+        let image = try asset(ReleaseInfo.diskImageName), sum = try asset(ReleaseInfo.checksumName)
+        if let size = image.size, size > UpdateLimits.diskImageBytes { throw ParseError.tooLarge(ReleaseInfo.diskImageName) }
+        if let size = sum.size, size > UpdateLimits.checksumBytes { throw ParseError.tooLarge(ReleaseInfo.checksumName) }
         return ReleaseInfo(version: version, tag: wire.tag_name,
-                           diskImage: try asset(ReleaseInfo.diskImageName),
-                           checksum: try asset(ReleaseInfo.checksumName),
-                           page: wire.html_url.flatMap(URL.init(string:)))
+                           diskImage: URL(string: image.browser_download_url)!,
+                           checksum: URL(string: sum.browser_download_url)!,
+                           diskImageSize: image.size, page: page)
+    }
+
+    /// `https://github.com/laldinsoft/trading-clock/releases/tag/<tag>` for a tag that is
+    /// "v" and a plain version ("v0.4.0"); nil for anything else.
+    public static func releasePage(tag: String) -> URL? {
+        guard tag.hasPrefix("v"), AppVersion(tag) != nil,
+              tag.allSatisfy({ $0 == "v" || $0 == "." || ($0.isASCII && $0.isNumber) }) else { return nil }
+        return URL(string: "https://github.com/laldinsoft/trading-clock/releases/tag/\(tag)")
     }
 
     /// The hex digest from a `shasum -a 256` line ("<64 hex>  TradingClock.dmg"), lower-cased.
@@ -104,11 +135,15 @@ public enum UpdateFeed {
 
 /// When an automatic install may relaunch the clock without getting in the trader's way.
 public enum UpdateTiming {
-    /// Never during regular hours, and never within `margin` of the next bell.
-    public static func isQuiet(phase: SessionPhase, secondsToNextBoundary: TimeInterval?, margin: TimeInterval = 10 * 60) -> Bool {
-        guard phase != .regular else { return false }
-        guard let s = secondsToNextBoundary else { return true }
-        return s > margin
+    public static let margin: TimeInterval = 10 * 60
+
+    /// Never during regular hours, and never within ten minutes of a bell on either side:
+    /// a session bell, a range stage, or any of `otherBells` (heads-ups, the user's alerts).
+    public static func isQuiet(at now: Date, calendar: NYSECalendar, otherBells: [Date] = [], margin: TimeInterval = margin) -> Bool {
+        guard calendar.phase(at: now) != .regular else { return false }
+        let from = now.addingTimeInterval(-margin), to = now.addingTimeInterval(margin)
+        guard calendar.events(after: from, through: to).isEmpty else { return false }
+        return !otherBells.contains { $0 > from && $0 <= to }
     }
 
     /// Whether a check is due: none yet, or the last was at least `interval` ago (or in

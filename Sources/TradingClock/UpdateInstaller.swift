@@ -3,9 +3,12 @@ import Foundation
 import Security
 import TradingClockCore
 
-/// Downloads a release, proves it is ours, and swaps it in for the running copy.
-/// Every step before the swap works on copies; the installed app is touched only by
-/// one atomic exchange, and a failure anywhere leaves it as it was.
+/// Downloads a release, proves it is ours, and swaps it in for the running copy, in
+/// two steps:
+/// - `prepare` downloads, checks and stages the new app beside nothing the user has.
+///   It can take as long as it likes, and leaves the installed app untouched.
+/// - `commit` re-checks the staged app and exchanges it with the installed one in a
+///   single atomic rename. If the volume can't do that, it refuses and changes nothing.
 ///
 /// What must hold before anything is installed:
 /// - the disk image matches the published SHA-256 and is signed by our team;
@@ -38,6 +41,7 @@ struct UpdateInstaller: Sendable {
         case translocated
         case notWritable(String)
         case download(String)
+        case tooLarge(String)
         case badChecksumFile
         case checksumMismatch
         case untrustedDiskImage(String)
@@ -48,6 +52,7 @@ struct UpdateInstaller: Sendable {
         case wrongBundle(String)
         case versionMismatch(expected: String, found: String)
         case notNewer(String)
+        case swapUnsupported(String)
         case replaceFailed(String)
 
         var errorDescription: String? {
@@ -57,6 +62,7 @@ struct UpdateInstaller: Sendable {
                 return "macOS is running Trading Clock from a temporary read-only copy. Move it to Applications (or any folder), open it from there, and check again."
             case .notWritable(let folder): return "Trading Clock can't replace itself in \(folder): you don't have permission to change that folder."
             case .download(let why): return "The download failed: \(why)"
+            case .tooLarge(let what): return "The download was larger than an update can be (\(what)), so it was stopped."
             case .badChecksumFile: return "The release's checksum file could not be read."
             case .checksumMismatch: return "The download doesn't match the release's checksum, so it wasn't installed."
             case .untrustedDiskImage(let why): return "The disk image isn't signed by Laldinsoft, so it wasn't opened (\(why))."
@@ -67,16 +73,41 @@ struct UpdateInstaller: Sendable {
             case .wrongBundle(let id): return "The disk image holds a different app (\(id)), so it wasn't installed."
             case .versionMismatch(let e, let f): return "The release says \(e) but the app inside is \(f), so it wasn't installed."
             case .notNewer(let v): return "The release (\(v)) isn't newer than this copy."
+            case .swapUnsupported(let folder):
+                return "The disk holding \(folder) can't swap apps in one step, so Trading Clock left this copy as it was. Download the new version from GitHub and replace the app by hand."
             case .replaceFailed(let why): return "The new version could not be put in place, and this copy was left as it was: \(why)"
             }
         }
     }
 
+    /// A verified new version waiting beside the installed app.
+    struct Staged: Sendable, Equatable {
+        let version: AppVersion
+        /// The verified app, on the installed app's own volume.
+        let app: URL
+        /// The folder holding it, removed by `discard`.
+        let folder: URL
+        let installed: URL
+        let current: AppVersion?
+    }
+
     var appRequirement = Self.appRequirement()
     var diskImageRequirement = Self.diskImageRequirement()
     var runsGatekeeper = true
-    var session: URLSession = .shared
     var userAgent = "TradingClock"
+    /// `file:` asset URLs are for tests and debug builds pointed at a local feed.
+    var allowsFileURLs: Bool = {
+        #if DEBUG
+        return true
+        #else
+        return false
+        #endif
+    }()
+    /// The atomic exchange; swapped out in tests to stand for a volume without it.
+    /// Returns 0 or an errno.
+    var exchange: @Sendable (String, String) -> Int32 = { a, b in
+        renamex_np(a, b, UInt32(RENAME_SWAP)) == 0 ? 0 : errno
+    }
 
     // MARK: Steps
 
@@ -93,24 +124,16 @@ struct UpdateInstaller: Sendable {
 
     /// Fetches the latest release's description.
     func fetchRelease(from feed: URL) async throws -> ReleaseInfo {
-        try UpdateFeed.parse(try await fetch(feed))
+        let data = try await fetch(feed, limit: UpdateLimits.feedBytes, accept: "application/vnd.github+json")
+        return try UpdateFeed.parse(data, allowFileAssets: allowsFileURLs)
     }
 
     /// Downloads the disk image into `folder` and checks it against the published SHA-256.
     func download(_ release: ReleaseInfo, into folder: URL) async throws -> URL {
-        guard let sumText = String(data: try await fetch(release.checksum), encoding: .utf8),
+        guard let sumText = String(data: try await fetch(release.checksum, limit: UpdateLimits.checksumBytes), encoding: .utf8),
               let expected = UpdateFeed.parseChecksum(sumText) else { throw Failure.badChecksumFile }
         let dmg = folder.appendingPathComponent(ReleaseInfo.diskImageName)
-        do {
-            var request = URLRequest(url: release.diskImage)
-            request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-            let (tmp, response) = try await session.download(for: request)
-            if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw URLError(.badServerResponse) }
-            try? FileManager.default.removeItem(at: dmg)
-            try FileManager.default.moveItem(at: tmp, to: dmg)
-        } catch {
-            throw Failure.download(error.localizedDescription)
-        }
+        try await stream(release.diskImage, to: dmg, limit: UpdateLimits.diskImageBytes)
         try Self.verifyChecksum(of: dmg, expected: expected)
         return dmg
     }
@@ -135,7 +158,10 @@ struct UpdateInstaller: Sendable {
         let attach = Self.run("/usr/bin/hdiutil", ["attach", dmg.path, "-nobrowse", "-noautoopen", "-readonly",
                                                     "-mountpoint", mount.path, "-quiet"])
         guard attach.status == 0 else { throw Failure.mountFailed(attach.output) }
-        defer { _ = Self.run("/usr/bin/hdiutil", ["detach", mount.path, "-force", "-quiet"]) }
+        defer {
+            _ = Self.run("/usr/bin/hdiutil", ["detach", mount.path, "-force", "-quiet"])
+            try? FileManager.default.removeItem(at: mount)
+        }
         let source = mount.appendingPathComponent(Self.appName)
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: source.path, isDirectory: &isDir), isDir.boolValue else {
@@ -167,30 +193,9 @@ struct UpdateInstaller: Sendable {
         if let current, !(found > current) { throw Failure.notNewer(found.description) }
     }
 
-    /// Exchanges `installed` with `staged` in one step. Afterwards `staged`'s path holds the
-    /// old copy, for the caller to delete. On a volume without atomic exchange it falls
-    /// back to two renames and puts the old copy back if the second fails.
-    static func swap(installed: URL, with staged: URL) throws {
-        if renamex_np(staged.path, installed.path, UInt32(RENAME_SWAP)) == 0 { return }
-        let swapError = errno
-        guard swapError == ENOTSUP || swapError == EINVAL else {
-            throw Failure.replaceFailed(String(cString: strerror(swapError)))
-        }
-        let aside = staged.deletingLastPathComponent().appendingPathComponent("previous-\(UUID().uuidString).app")
-        guard rename(installed.path, aside.path) == 0 else {
-            throw Failure.replaceFailed(String(cString: strerror(errno)))
-        }
-        guard rename(staged.path, installed.path) == 0 else {
-            let why = String(cString: strerror(errno))
-            _ = rename(aside.path, installed.path)
-            throw Failure.replaceFailed(why)
-        }
-        _ = rename(aside.path, staged.path)
-    }
-
-    /// The whole update: download, verify, swap. Returns the version installed.
-    /// `installed` must already have passed `checkReplaceable`.
-    func install(_ release: ReleaseInfo, over installed: URL, current: AppVersion?) async throws -> AppVersion {
+    /// Download, check and stage. The installed app is not touched. On failure nothing is
+    /// left behind; on success the caller must `commit` or `discard` the result.
+    func prepare(_ release: ReleaseInfo, over installed: URL, current: AppVersion?) async throws -> Staged {
         if let current, !(release.version > current) { throw Failure.notNewer(release.version.description) }
         let fm = FileManager.default
         let work = fm.temporaryDirectory.appendingPathComponent("TradingClockUpdate-\(UUID().uuidString)", isDirectory: true)
@@ -199,37 +204,139 @@ struct UpdateInstaller: Sendable {
 
         let dmg = try await download(release, into: work)
         // Stage on the installed copy's own volume, so the exchange is a rename.
-        let staging: URL
+        let folder: URL
         do {
-            staging = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: installed, create: true)
+            folder = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: installed, create: true)
         } catch {
             throw Failure.notWritable(installed.deletingLastPathComponent().path)
         }
-        defer { try? fm.removeItem(at: staging) }
-        let staged = try extractApp(from: dmg, into: staging)
-        try verify(app: staged, announced: release.version, current: current)
-        try Self.swap(installed: installed, with: staged)
-        return release.version
+        do {
+            let app = try extractApp(from: dmg, into: folder)
+            try verify(app: app, announced: release.version, current: current)
+            return Staged(version: release.version, app: app, folder: folder, installed: installed, current: current)
+        } catch {
+            try? fm.removeItem(at: folder)
+            throw error
+        }
     }
 
-    // MARK: Helpers
-
-    private func fetch(_ url: URL) async throws -> Data {
-        do {
-            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
-            request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-            request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-            let (data, response) = try await session.data(for: request)
-            if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-                throw Failure.download("\(url.lastPathComponent): HTTP \(http.statusCode)")
+    /// Checks the staged app again (time has passed since `prepare`), then exchanges it
+    /// with the installed one. Call from the main actor right after the final go-ahead;
+    /// nothing here waits.
+    func commit(_ staged: Staged) throws {
+        try verify(app: staged.app, announced: staged.version, current: staged.current)
+        try Self.checkReplaceable(staged.installed)
+        let status = exchange(staged.app.path, staged.installed.path)
+        guard status == 0 else {
+            // A failed exchange moved nothing: the installed app is where it was.
+            if status == ENOTSUP || status == EINVAL {
+                throw Failure.swapUnsupported(staged.installed.deletingLastPathComponent().path)
             }
-            return data
+            throw Failure.replaceFailed(String(cString: strerror(status)))
+        }
+    }
+
+    /// Removes the staging folder. After a successful commit it holds the old copy; it is
+    /// only removed once the new app is confirmed in place, so nothing that could be the
+    /// only copy is ever deleted.
+    static func discard(_ staged: Staged, committed: Bool) {
+        if committed {
+            let info = NSDictionary(contentsOf: staged.installed.appendingPathComponent("Contents/Info.plist")) as? [String: Any]
+            guard (info?["CFBundleShortVersionString"] as? String).flatMap(AppVersion.init) == staged.version else { return }
+        }
+        try? FileManager.default.removeItem(at: staged.folder)
+    }
+
+    // MARK: Transfers
+
+    /// The feed and checksum: at most `limit` bytes, or the transfer stops.
+    private func fetch(_ url: URL, limit: Int, accept: String? = nil) async throws -> Data {
+        var out = Data()
+        try await receive(url, limit: limit, accept: accept) { out.append($0) }
+        return out
+    }
+
+    /// The image, written to `file` as it arrives, at most `limit` bytes.
+    private func stream(_ url: URL, to file: URL, limit: Int) async throws {
+        FileManager.default.createFile(atPath: file.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        do {
+            try await receive(url, limit: limit, accept: nil) { try handle.write(contentsOf: $0) }
+        } catch {
+            try? handle.close()
+            try? FileManager.default.removeItem(at: file)
+            throw error
+        }
+    }
+
+    /// Reads `url` in chunks, refusing a declared length over `limit` before reading and
+    /// stopping as soon as more than `limit` bytes arrive, whatever was declared. Only
+    /// `https` (and `file` where allowed) is followed, redirects included.
+    private func receive(_ url: URL, limit: Int, accept: String?, chunk: (Data) throws -> Void) async throws {
+        guard Self.allowed(url, files: allowsFileURLs) else { throw Failure.download("refused \(url.scheme ?? "?") address") }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        if let accept { request.setValue(accept, forHTTPHeaderField: "Accept") }
+        let name = url.lastPathComponent
+        do {
+            let (bytes, response) = try await Self.session.bytes(for: request, delegate: RedirectPolicy(files: allowsFileURLs))
+            if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+                throw Failure.download("\(name): HTTP \(http.statusCode)")
+            }
+            if response.expectedContentLength > Int64(limit) { throw Failure.tooLarge(name) }
+            var buffer = Data()
+            buffer.reserveCapacity(64 << 10)
+            var total = 0
+            for try await byte in bytes {
+                buffer.append(byte)
+                if buffer.count == 64 << 10 {
+                    total += buffer.count
+                    if total > limit { throw Failure.tooLarge(name) }
+                    try chunk(buffer)
+                    buffer.removeAll(keepingCapacity: true)
+                }
+            }
+            total += buffer.count
+            if total > limit { throw Failure.tooLarge(name) }
+            if !buffer.isEmpty { try chunk(buffer) }
         } catch let f as Failure {
             throw f
         } catch {
             throw Failure.download(error.localizedDescription)
         }
     }
+
+    static func allowed(_ url: URL, files: Bool) -> Bool {
+        switch url.scheme?.lowercased() {
+        case "https": return url.host?.isEmpty == false
+        case "file": return files
+        default: return false
+        }
+    }
+
+    /// No cookies, no cache, and a ceiling on the whole transfer.
+    private static let session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 30
+        c.timeoutIntervalForResource = 300
+        c.httpShouldSetCookies = false
+        c.urlCache = nil
+        return URLSession(configuration: c)
+    }()
+
+    /// GitHub's asset links redirect to its download host; any redirect must stay `https`.
+    private final class RedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable {
+        let files: Bool
+        init(files: Bool) { self.files = files }
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest) async -> URLRequest? {
+            guard let url = request.url, UpdateInstaller.allowed(url, files: false) else { return nil }
+            return request
+        }
+    }
+
+    // MARK: Helpers
 
     /// Nil when the code at `url` is validly signed and meets `requirement`; otherwise why not.
     static func codeProblem(at url: URL, requirement: String, nested: Bool) -> String? {

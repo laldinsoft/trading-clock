@@ -34,13 +34,15 @@ final class UpdateFeedTests: XCTestCase {
     // MARK: Feed
 
     private func feed(tag: String = "v0.4.0", draft: Bool = false, prerelease: Bool = false,
-                      assets: [String] = ["TradingClock.dmg", "TradingClock.dmg.sha256"], scheme: String = "https") -> Data {
+                      assets: [String] = ["TradingClock.dmg", "TradingClock.dmg.sha256"], scheme: String = "https",
+                      htmlURL: String? = nil, size: Int = 1) -> Data {
         let list = assets.map {
-            #"{"name": "\#($0)", "browser_download_url": "\#(scheme)://github.com/laldinsoft/trading-clock/releases/download/\#(tag)/\#($0)", "size": 1}"#
+            #"{"name": "\#($0)", "browser_download_url": "\#(scheme)://github.com/laldinsoft/trading-clock/releases/download/\#(tag)/\#($0)", "size": \#(size)}"#
         }.joined(separator: ",")
+        let html = htmlURL ?? "https://github.com/laldinsoft/trading-clock/releases/tag/\(tag)"
         return Data("""
         {"tag_name": "\(tag)", "name": "Trading Clock 0.4.0", "draft": \(draft), "prerelease": \(prerelease),
-         "html_url": "https://github.com/laldinsoft/trading-clock/releases/tag/\(tag)", "assets": [\(list)], "body": "notes"}
+         "html_url": "\(html)", "assets": [\(list)], "body": "notes"}
         """.utf8)
     }
 
@@ -50,7 +52,42 @@ final class UpdateFeedTests: XCTestCase {
         XCTAssertEqual(r.tag, "v0.4.0")
         XCTAssertEqual(r.diskImage.absoluteString, "https://github.com/laldinsoft/trading-clock/releases/download/v0.4.0/TradingClock.dmg")
         XCTAssertEqual(r.checksum.lastPathComponent, "TradingClock.dmg.sha256")
-        XCTAssertEqual(r.page?.absoluteString, "https://github.com/laldinsoft/trading-clock/releases/tag/v0.4.0")
+        XCTAssertEqual(r.diskImageSize, 1)
+        XCTAssertEqual(r.page.absoluteString, "https://github.com/laldinsoft/trading-clock/releases/tag/v0.4.0")
+    }
+
+    /// QA: the feed's html_url went straight to NSWorkspace.open. Now the page is built
+    /// from the repository and the tag, and html_url is ignored.
+    func testReleasePageNeverComesFromTheFeed() throws {
+        for hostile in ["file:///System/Applications/Calculator.app", "x-custom-scheme://run", "//evil.example/x",
+                        "https://evil.example/laldinsoft/trading-clock/releases/tag/v0.4.0", "javascript:alert(1)"] {
+            let r = try UpdateFeed.parse(feed(htmlURL: hostile))
+            XCTAssertEqual(r.page.absoluteString, "https://github.com/laldinsoft/trading-clock/releases/tag/v0.4.0", hostile)
+        }
+    }
+
+    func testReleasePageNeedsAPlainTag() {
+        XCTAssertEqual(UpdateFeed.releasePage(tag: "v1.2.3")?.absoluteString, "https://github.com/laldinsoft/trading-clock/releases/tag/v1.2.3")
+        for bad in ["1.2.3", "v1.2.3/../../x", "v1.2.3?x=1", "v1.2.3#x", "v1.2.3%2F", "v", "vv1.2", "v1.2.3-beta"] {
+            XCTAssertNil(UpdateFeed.releasePage(tag: bad), bad)
+        }
+        // A tag without the "v" isn't a release this repo makes: refused as a whole.
+        XCTAssertThrowsError(try UpdateFeed.parse(feed(tag: "0.4.0")))
+    }
+
+    func testFileAssetsOnlyWhenAllowed() {
+        XCTAssertThrowsError(try UpdateFeed.parse(feed(scheme: "file")), "release builds: https only")
+        XCTAssertNoThrow(try UpdateFeed.parse(feed(scheme: "file"), allowFileAssets: true), "a local test feed")
+    }
+
+    func testOversizedReleasesAreRefusedEarly() {
+        XCTAssertThrowsError(try UpdateFeed.parse(feed(size: UpdateLimits.diskImageBytes + 1))) {
+            XCTAssertEqual($0 as? UpdateFeed.ParseError, .tooLarge("TradingClock.dmg"))
+        }
+        XCTAssertNoThrow(try UpdateFeed.parse(feed(size: UpdateLimits.checksumBytes)))
+        var big = feed()
+        big.append(Data(repeating: 0x20, count: UpdateLimits.feedBytes))
+        XCTAssertThrowsError(try UpdateFeed.parse(big))
     }
 
     func testRefusesDraftsPrereleasesAndJunk() {
@@ -68,7 +105,7 @@ final class UpdateFeedTests: XCTestCase {
             XCTAssertEqual(error as? UpdateFeed.ParseError, .missingAsset("TradingClock.dmg.sha256"))
         }
         XCTAssertThrowsError(try UpdateFeed.parse(feed(scheme: "http")))
-        XCTAssertNoThrow(try UpdateFeed.parse(feed(scheme: "file")), "a local test feed")
+        XCTAssertThrowsError(try UpdateFeed.parse(feed(scheme: "ftp")))
     }
 
     func testReadsShasumLines() {
@@ -82,12 +119,30 @@ final class UpdateFeedTests: XCTestCase {
 
     // MARK: Timing
 
-    func testInstallsOnlyOutsideRegularHoursAndAwayFromBells() {
-        XCTAssertFalse(UpdateTiming.isQuiet(phase: .regular, secondsToNextBoundary: 3 * 3600))
-        XCTAssertTrue(UpdateTiming.isQuiet(phase: .afterHours, secondsToNextBoundary: 3600))
-        XCTAssertFalse(UpdateTiming.isQuiet(phase: .preMarket, secondsToNextBoundary: 9 * 60), "the open is 9 minutes away")
-        XCTAssertTrue(UpdateTiming.isQuiet(phase: .closed, secondsToNextBoundary: 11 * 60))
-        XCTAssertTrue(UpdateTiming.isQuiet(phase: .closed, secondsToNextBoundary: nil))
+    func testInstallsOnlyOutsideRegularHoursAndTenMinutesFromAnyBell() {
+        let cal = NYSECalendar(), wed = Day(2026, 12, 2)
+        func quiet(_ h: Int, _ m: Int, _ s: Int = 0) -> Bool { UpdateTiming.isQuiet(at: wed.at(hour: h, minute: m, second: s), calendar: cal) }
+        XCTAssertFalse(quiet(12, 0), "regular hours")
+        XCTAssertFalse(quiet(9, 21), "the open is 9 minutes away")
+        XCTAssertTrue(quiet(9, 19, 59), "10 min 1 s before the open")
+        // QA: one second after the close used to count as quiet. Now ten minutes after a bell too.
+        XCTAssertFalse(quiet(16, 0, 1))
+        XCTAssertFalse(quiet(16, 9, 59))
+        XCTAssertTrue(quiet(16, 10, 1))
+        XCTAssertFalse(quiet(20, 5), "after the day close")
+        XCTAssertFalse(quiet(4, 5), "after pre-market opens")
+        XCTAssertTrue(quiet(2, 0))
+        XCTAssertTrue(quiet(17, 30))
+        // A weekend has no bells at all.
+        XCTAssertTrue(UpdateTiming.isQuiet(at: Day(2026, 12, 5).at(hour: 9, minute: 30), calendar: cal))
+    }
+
+    func testOtherBellsCountToo() {
+        let cal = NYSECalendar(), t = Day(2026, 12, 2).at(hour: 18, minute: 0)
+        XCTAssertTrue(UpdateTiming.isQuiet(at: t, calendar: cal))
+        XCTAssertFalse(UpdateTiming.isQuiet(at: t, calendar: cal, otherBells: [t.addingTimeInterval(9 * 60)]))
+        XCTAssertFalse(UpdateTiming.isQuiet(at: t, calendar: cal, otherBells: [t.addingTimeInterval(-9 * 60)]))
+        XCTAssertTrue(UpdateTiming.isQuiet(at: t, calendar: cal, otherBells: [t.addingTimeInterval(11 * 60)]))
     }
 
     func testDailyCheck() {
