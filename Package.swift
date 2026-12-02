@@ -13,6 +13,8 @@ let package = Package(
             .linkedFramework("AppKit"), .linkedFramework("SwiftUI"),
             .linkedFramework("AVFoundation"), .linkedFramework("ServiceManagement")
         ]),
-        .testTarget(name: "TradingClockCoreTests", dependencies: ["TradingClockCore"])
+        .testTarget(name: "TradingClockCoreTests", dependencies: ["TradingClockCore"]),
+        // The panel itself (AppKit, never shown).
+        .testTarget(name: "TradingClockTests", dependencies: ["TradingClock", "TradingClockCore"])
     ]
 )
