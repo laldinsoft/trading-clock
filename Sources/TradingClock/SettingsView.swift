@@ -90,6 +90,9 @@ struct SettingsView: View {
                             await model.sync.refresh()
                         }
                     }
+                if let error = settings.polygonKeyError {
+                    Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+                }
                 HStack {
                     Text(syncStatus).font(.caption).foregroundStyle(.secondary)
                     Spacer()

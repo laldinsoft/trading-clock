@@ -7,7 +7,7 @@ import TradingClockCore
 @MainActor
 final class AppSettings {
     static let shared = AppSettings()
-    private let d = UserDefaults.standard
+    private let d: UserDefaults
 
     var volume: Double { didSet { d.set(volume, forKey: "volume") } }
     var muted: Bool { didSet { d.set(muted, forKey: "muted") } }
@@ -22,8 +22,32 @@ final class AppSettings {
     var candleTickMinutes: Int { didSet { d.set(candleTickMinutes, forKey: "candleTickMinutes") } }
     /// Polygon.io key for the optional online holiday check; empty means off. Kept in
     /// the Keychain, not the preferences.
-    var polygonAPIKey: String { didSet { if polygonAPIKey != oldValue { secret.write(polygonAPIKey) } } }
-    private let secret: SecretStore = KeychainSecret.polygonKey
+    ///
+    /// A change is kept only once the Keychain has it. If saving (or clearing) fails, the
+    /// field goes back to the last saved key and `polygonKeyError` says why; there is no
+    /// plain-text fallback. A saved change also retires 0.3.0's plain-text copy, so a
+    /// key the user cleared or replaced can't come back from it at the next launch.
+    var polygonAPIKey: String {
+        didSet {
+            guard !revertingKey, polygonAPIKey != oldValue else { return }
+            do {
+                try secret.write(polygonAPIKey)
+                polygonKeyError = nil
+                d.removeObject(forKey: PolygonKey.legacyDefaultsKey)
+            } catch {
+                polygonKeyError = "Couldn't save the key: \(error.localizedDescription)"
+                // @Observable makes this a computed property, so setting it here runs
+                // this observer again; the flag stops that.
+                revertingKey = true
+                polygonAPIKey = oldValue
+                revertingKey = false
+            }
+        }
+    }
+    @ObservationIgnored private var revertingKey = false
+    /// Why the last change to the key wasn't saved, for Settings; nil when it was.
+    private(set) var polygonKeyError: String?
+    private let secret: SecretStore
     /// Daily check of the GOV.UK and Japanese Cabinet Office holiday lists.
     var checkWorldHolidays: Bool { didSet { d.set(checkWorldHolidays, forKey: "checkWorldHolidays") } }
     /// Look for a newer release at launch and about once a day.
@@ -35,7 +59,10 @@ final class AppSettings {
     private var silentEvents: Set<String> { didSet { d.set(Array(silentEvents), forKey: "silentEvents") } }
     private var spokenEvents: Set<String> { didSet { d.set(Array(spokenEvents), forKey: "spokenEvents") } }
 
-    private init() {
+    /// `AppSettings.shared` in the app; tests pass their own defaults suite and key store.
+    init(defaults: UserDefaults = .standard, secret: SecretStore = KeychainSecret.polygonKey) {
+        d = defaults
+        self.secret = secret
         d.register(defaults: ["volume": 0.5, "opacity": 0.85, "showLocalTime": true, "showSeconds": true, "showInfoLine": true,
                               "autoCheckUpdates": true, "autoInstallUpdates": true,
                               "spokenEvents": EventKind.allCases.filter(\.speaksByDefault).map(\.key)])

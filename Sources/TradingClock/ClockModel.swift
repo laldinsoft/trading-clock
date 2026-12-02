@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import TradingClockCore
@@ -27,7 +28,7 @@ final class ClockModel {
     var offset: TimeInterval = 0 {
         didSet {
             if offset == 0 { simulationEndsAt = nil }
-            lastTick = nil; lastChipMinute = nil; tick()
+            cursor.reset(); lastChipMinute = nil; tick()
         }
     }
     var isSimulating: Bool { offset != 0 }
@@ -52,7 +53,9 @@ final class ClockModel {
     let settings: AppSettings
     let sounds: SoundPlayer
     private var timer: DispatchSourceTimer?
-    private var lastTick: Date?
+    /// The last tick, for ringing each bell once; reset across sleep and simulation jumps.
+    private(set) var cursor = FiringCursor()
+    private var sleepObservers: [NSObjectProtocol] = []
 
     private let nyFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -97,9 +100,23 @@ final class ClockModel {
     /// Recomputes the chips now, after a market is switched on or off in Settings.
     func refreshChips() { lastChipMinute = nil; tick() }
 
+    /// The Mac is about to sleep: nothing rings until it has woken and ticked once.
+    func systemWillSleep() { cursor.suspend() }
+    /// The Mac woke: bells that fell while it slept stay silent (as in 0.3.0).
+    func systemDidWake() { cursor.resume() }
+
     func start() {
         activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep],
                                                          reason: "Rings the market bells on time")
+        let ws = NSWorkspace.shared.notificationCenter
+        sleepObservers = [
+            ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.systemWillSleep() }
+            },
+            ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.systemDidWake() }
+            },
+        ]
         let t = DispatchSource.makeTimerSource(queue: .main)
         // Fire just after each whole second so the displayed second is always fresh.
         let next = ceil(Date().timeIntervalSince1970) + 0.02
@@ -167,10 +184,8 @@ final class ClockModel {
         } else {
             simulationSecondsLeft = nil
         }
-        let previous = lastTick
         let now = real.addingTimeInterval(offset)
         self.now = now
-        lastTick = now
 
         timeText = settings.showSeconds ? nyFormatter.string(from: now) : nyShortFormatter.string(from: now)
         localFormatter.timeZone = .current
@@ -192,11 +207,11 @@ final class ClockModel {
             worldChips = worldMarkets.filter(settings.shows).map { WorldChip(market: $0, now: now) }
         }
 
-        // Stale bells (after sleep, or a simulation jump, which clears `lastTick`) stay
-        // silent; a late tick still rings what it covered.
-        guard let previous else { return }
-        for firing in ClockLogic.firings(after: previous, through: now, calendar: calendar,
-                                         candleMinutes: settings.candleTickMinutes) {
+        // Nothing rings for time asleep or skipped by a simulation jump (the cursor is
+        // reset then); a late tick while running still rings what it covered.
+        let calendar = self.calendar, candle = settings.candleTickMinutes
+        let fired = cursor.advance(to: now) { ClockLogic.firings(after: $0, through: $1, calendar: calendar, candleMinutes: candle) }
+        for firing in fired {
             switch firing {
             case .event(let kind): fire(kind)
             case .candleTick: sounds.candleTick()

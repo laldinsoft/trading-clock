@@ -26,15 +26,74 @@ final class ClockLogicTests: XCTestCase {
         XCTAssertEqual(fire(close.addingTimeInterval(-50), close.addingTimeInterval(59)), [.event(.close)])
     }
 
-    func testStaleBellsAfterSleepStaySilent() {
+    func testUpToAMinuteLateIncludesExactlyAMinute() {
+        // QA round 2 (P3): 60.0 s late rang nothing before.
         let close = wed.at(hour: 16, minute: 0)
-        // Asleep from 15:00 to 16:05: the close is five minutes old.
+        XCTAssertEqual(fire(close.addingTimeInterval(-1), close.addingTimeInterval(60)), [.event(.close)])
+        XCTAssertEqual(fire(close.addingTimeInterval(-1), close.addingTimeInterval(60.5)), [])
+    }
+
+    func testAStalledTimerOverAMinuteRingsNothingOld() {
+        // Running continuously but stalled for over an hour: only what is up to a minute old rings.
+        let close = wed.at(hour: 16, minute: 0)
         XCTAssertEqual(fire(wed.at(hour: 15, minute: 0), close.addingTimeInterval(300)), [])
-        // Asleep overnight: the whole of Thursday morning is stale; only what is under a minute old rings.
+        XCTAssertEqual(fire(wed.at(hour: 15, minute: 0), close.addingTimeInterval(30)), [.event(.close)])
+    }
+
+    // MARK: Sleep (QA round 2, F4: nothing rings for time asleep, as in 0.3.0)
+
+    private func tick(_ c: inout FiringCursor, _ at: Date) -> [Firing] {
+        c.advance(to: at) { ClockLogic.firings(after: $0, through: $1, calendar: self.cal, candleMinutes: 5) }
+    }
+
+    func testNothingRingsForAnOvernightSleep() {
+        var c = FiringCursor()
+        _ = tick(&c, wed.at(hour: 21, minute: 0))
+        c.suspend()
         let thu = wed.adding(days: 1)
-        XCTAssertEqual(fire(wed.at(hour: 21, minute: 0), thu.at(hour: 9, minute: 30, second: 30)), [.event(.open)])
-        XCTAssertEqual(fire(wed.at(hour: 21, minute: 0), thu.at(hour: 9, minute: 42)), [])
-        XCTAssertEqual(fire(wed.at(hour: 21, minute: 0), thu.at(hour: 9, minute: 40, second: 30)), [.event(.rangeStage(minutes: 10))])
+        // Woken ten seconds after the open: the open is not rung late.
+        c.resume()
+        XCTAssertEqual(tick(&c, thu.at(hour: 9, minute: 30, second: 10)), [])
+        XCTAssertEqual(tick(&c, thu.at(hour: 9, minute: 30, second: 11)), [])
+        // The next bell due after waking rings as usual.
+        XCTAssertEqual(tick(&c, thu.at(hour: 9, minute: 34, second: 59)), [])
+        XCTAssertEqual(tick(&c, thu.at(hour: 9, minute: 35)), [.event(.rangeStage(minutes: 5))])
+    }
+
+    func testNothingRingsForAShortSleep() {
+        var c = FiringCursor()
+        let close = wed.at(hour: 16, minute: 0)
+        _ = tick(&c, close.addingTimeInterval(-20))
+        c.suspend()
+        c.resume()
+        XCTAssertEqual(tick(&c, close.addingTimeInterval(2)), [], "asleep 22 s across the close")
+    }
+
+    func testATickBetweenSleepAndWakeRingsNothing() {
+        // On wake the timer can fire before the wake notification arrives.
+        var c = FiringCursor()
+        let open = wed.at(hour: 9, minute: 30)
+        _ = tick(&c, open.addingTimeInterval(-30))
+        c.suspend()
+        XCTAssertEqual(tick(&c, open.addingTimeInterval(5)), [])
+        XCTAssertEqual(tick(&c, open.addingTimeInterval(6)), [], "still suspended")
+        c.resume()
+        XCTAssertEqual(tick(&c, open.addingTimeInterval(7)), [])
+        XCTAssertEqual(tick(&c, open.addingTimeInterval(8)), [])
+    }
+
+    func testContinuousRunningStillRingsALateTick() {
+        var c = FiringCursor()
+        let open = wed.at(hour: 9, minute: 30)
+        _ = tick(&c, open.addingTimeInterval(-1))
+        XCTAssertEqual(tick(&c, open.addingTimeInterval(20)), [.event(.open)], "a stalled timer, not sleep")
+    }
+
+    func testASimulationJumpRingsNothing() {
+        var c = FiringCursor()
+        _ = tick(&c, wed.at(hour: 9, minute: 0))
+        c.reset()
+        XCTAssertEqual(tick(&c, wed.at(hour: 9, minute: 30, second: 1)), [])
     }
 
     func testClockGoingBackwardsRingsNothing() {
