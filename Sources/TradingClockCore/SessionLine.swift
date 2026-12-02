@@ -206,6 +206,20 @@ extension ClockLogic {
         return SessionLine(base, .status)
     }
 
+    /// The heads-ups and alerts that sound in `(from, to]`, for the updater's quiet-time
+    /// check (session bells and range stages it finds itself).
+    public static func otherBells(after from: Date, through to: Date, calendar: NYSECalendar, options: LineOptions) -> [Date] {
+        var out: [Date] = []
+        if options.headsUpMinutes > 0 {
+            let lead = Double(options.headsUpMinutes) * 60
+            out += calendar.events(after: from.addingTimeInterval(lead), through: to.addingTimeInterval(lead), stages: [])
+                .filter { HeadsUp.kinds.contains($0.kind) }
+                .map { $0.time.addingTimeInterval(-lead) }
+        }
+        out += options.alerts.flatMap { $0.times(after: from, through: to, calendar: calendar) }
+        return out.sorted()
+    }
+
     /// An unusual day ahead, or nil:
     /// - "Early close 13:00" in pre-market and regular hours of an early-close day;
     /// - "Early close 13:00 today" overnight before one;

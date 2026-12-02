@@ -83,7 +83,11 @@ final class Updater {
             autoInstall: { settings.autoCheckUpdates && settings.autoInstallUpdates },
             isQuiet: {
                 guard !model.isSimulating, !model.isTouring else { return false }
-                return UpdateTiming.isQuiet(at: Date(), calendar: model.calendar)
+                // Heads-ups and the user's own alerts are bells too.
+                let now = Date(), m = UpdateTiming.margin
+                let others = ClockLogic.otherBells(after: now.addingTimeInterval(-m), through: now.addingTimeInterval(m),
+                                                   calendar: model.calendar, options: settings.lineOptions)
+                return UpdateTiming.isQuiet(at: now, calendar: model.calendar, otherBells: others)
             })
     }
 

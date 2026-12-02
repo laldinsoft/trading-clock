@@ -149,6 +149,21 @@ final class FeaturesTests: XCTestCase {
         XCTAssertTrue(json.contains("\"2026-12-24\""), json)
     }
 
+    func testHeadsUpsAndAlertsKeepUpdatesAway() {
+        // 18:00 on an ordinary evening is quiet; an alert at 18:05 or a heads-up for 20:00 at 19:55 isn't.
+        let t = wed.at(hour: 18, minute: 0), m = UpdateTiming.margin
+        func quiet(_ at: Date, _ o: LineOptions) -> Bool {
+            UpdateTiming.isQuiet(at: at, calendar: cal,
+                                 otherBells: ClockLogic.otherBells(after: at.addingTimeInterval(-m), through: at.addingTimeInterval(m), calendar: cal, options: o))
+        }
+        XCTAssertTrue(quiet(t, LineOptions()))
+        XCTAssertFalse(quiet(t, LineOptions(alerts: [CustomAlert(hour: 18, minute: 5, label: "x")])))
+        XCTAssertTrue(quiet(t, LineOptions(alerts: [CustomAlert(hour: 18, minute: 11, label: "x")])))
+        let h = wed.at(hour: 19, minute: 44)
+        XCTAssertTrue(quiet(h, LineOptions()), "16 min before the day close")
+        XCTAssertFalse(quiet(h, LineOptions(headsUpMinutes: 10)), "its heads-up rings at 19:50")
+    }
+
     // MARK: 3. Candle countdown
 
     func testCandleCountdownAfterTheOpeningRange() {
