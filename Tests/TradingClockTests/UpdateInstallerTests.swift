@@ -180,7 +180,10 @@ final class UpdateInstallerTests: XCTestCase {
     private func awaitResult<T>(_ body: @escaping @Sendable () async throws -> T) throws -> T {
         let done = expectation(description: "async")
         nonisolated(unsafe) var result: Result<T, Error>!
-        Task { result = await Result { try await body() }; done.fulfill() }
+        Task {
+            do { result = .success(try await body()) } catch { result = .failure(error) }
+            done.fulfill()
+        }
         wait(for: [done], timeout: 120)
         return try result.get()
     }
