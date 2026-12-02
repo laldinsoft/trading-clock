@@ -24,6 +24,10 @@ final class AppSettings {
     var polygonAPIKey: String { didSet { d.set(polygonAPIKey, forKey: "polygonAPIKey") } }
     /// Daily check of the GOV.UK and Japanese Cabinet Office holiday lists.
     var checkWorldHolidays: Bool { didSet { d.set(checkWorldHolidays, forKey: "checkWorldHolidays") } }
+    /// Look for a newer release at launch and about once a day.
+    var autoCheckUpdates: Bool { didSet { d.set(autoCheckUpdates, forKey: "autoCheckUpdates") } }
+    /// Install what the check finds (outside regular hours) and relaunch, without asking.
+    var autoInstallUpdates: Bool { didSet { d.set(autoInstallUpdates, forKey: "autoInstallUpdates") } }
     /// World markets whose chip is switched off, by id ("LDN", "TYO").
     private var hiddenMarkets: Set<String> { didSet { d.set(Array(hiddenMarkets), forKey: "hiddenMarkets") } }
     private var silentEvents: Set<String> { didSet { d.set(Array(silentEvents), forKey: "silentEvents") } }
@@ -31,6 +35,7 @@ final class AppSettings {
 
     private init() {
         d.register(defaults: ["volume": 0.5, "opacity": 0.85, "showLocalTime": true, "showSeconds": true, "showInfoLine": true,
+                              "autoCheckUpdates": true, "autoInstallUpdates": true,
                               "spokenEvents": EventKind.allCases.filter(\.speaksByDefault).map(\.key)])
         volume = d.double(forKey: "volume")
         muted = d.bool(forKey: "muted")
@@ -43,6 +48,8 @@ final class AppSettings {
         candleTickMinutes = d.integer(forKey: "candleTickMinutes")
         polygonAPIKey = d.string(forKey: "polygonAPIKey") ?? ""
         checkWorldHolidays = d.bool(forKey: "checkWorldHolidays")
+        autoCheckUpdates = d.bool(forKey: "autoCheckUpdates")
+        autoInstallUpdates = d.bool(forKey: "autoInstallUpdates")
         hiddenMarkets = Set(d.stringArray(forKey: "hiddenMarkets") ?? [])
         silentEvents = Set(d.stringArray(forKey: "silentEvents") ?? [])
         spokenEvents = Set(d.stringArray(forKey: "spokenEvents") ?? [])

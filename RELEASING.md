@@ -24,6 +24,25 @@ The **Release** workflow checks the tag matches `Info.plist`, runs
 `scripts/release.sh`, and publishes the release. Notarization uploads the app
 twice (the app, then the disk image), so expect 10–20 minutes.
 
+## What the in-app updater relies on
+
+From the release after 0.3.0, the app updates itself from
+`api.github.com/repos/laldinsoft/trading-clock/releases/latest`. Every release
+must therefore:
+
+- be tagged `vX.Y.Z` (numbers only) and not be a draft or pre-release; a
+  pre-release is the way to publish a build the updater must not offer;
+- carry the assets `TradingClock.dmg` and `TradingClock.dmg.sha256` under
+  exactly those names;
+- hold an app whose `CFBundleShortVersionString` equals the tag, with bundle id
+  `com.laldinsoft.trading-clock`, signed with the Developer ID of team
+  `A8F2K75G7M` and notarized with the ticket stapled. `scripts/release.sh`
+  already does all of this.
+
+A release that misses any of these is refused by every installed copy, so it is
+never half-installed. Publishing a release starts automatic installs on users'
+Macs within a day, outside regular hours.
+
 ## Releasing from a Mac instead
 
 With the Developer ID certificate in your keychain and notary credentials

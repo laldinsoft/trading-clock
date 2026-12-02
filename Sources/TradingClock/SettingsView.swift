@@ -4,6 +4,7 @@ import TradingClockCore
 struct SettingsView: View {
     @Bindable var settings: AppSettings
     let model: ClockModel
+    let updater: Updater
 
     @State private var keyCheck: Task<Void, Never>?
 
@@ -105,8 +106,20 @@ struct SettingsView: View {
                 Text("A JSON file with \"closed\", \"earlyClose\" and \"open\" lists of ISO dates for NYSE, and the same lists inside \"london\" and \"tokyo\" objects.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section("Updates") {
+                Toggle("Check for updates automatically", isOn: $settings.autoCheckUpdates)
+                Toggle("Install updates automatically", isOn: $settings.autoInstallUpdates)
+                    .disabled(!settings.autoCheckUpdates)
+                HStack {
+                    Text(updater.statusText).font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Check now") { Task { await updater.check(userInitiated: true) } }.controlSize(.small)
+                }
+                Text("Looks for a new version on GitHub at launch and once a day. Automatic installs wait until outside regular hours and at least ten minutes from a bell, and the clock reopens by itself. A download installs only if it carries Laldinsoft's signature and Apple's notarization.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
-        .frame(width: 480, height: 600)
+        .frame(width: 480, height: 640)
     }
 }

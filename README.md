@@ -35,9 +35,11 @@ an eye on London and Tokyo beside the session line.
   pulled from Polygon.io with a free key, or added by hand.
 - **Stays out of the way.** Never takes focus from the chart, optional click-through,
   adjustable opacity, on every Space. No Dock icon; a menu bar clock holds the menu.
-- **Private.** No account, no telemetry. The only network calls are the optional
-  calendar checks: Polygon.io if you paste a key, and the official UK and Japanese
-  holiday lists if you turn that on.
+- **Private.** No account, no telemetry. The app goes online for three things only:
+  the update check, which asks this repository's GitHub releases at launch and once
+  a day and downloads a new version when there is one (turn it off in Settings ▸
+  Updates); and two optional calendar checks: Polygon.io if you paste a key, and the
+  official UK and Japanese holiday lists if you turn that on.
 
 ![London and Tokyo chips beside the session line in pre-market](docs/markets.png)
 
@@ -49,7 +51,7 @@ an eye on London and Tokyo beside the session line.
 2. Drag **Trading Clock** onto the **Applications** folder in that window.
 3. Open Trading Clock from Applications. The clock appears top-right and a clock icon appears in the menu bar.
 
-The download is signed by Laldinsoft Ltd and notarized by Apple, so it opens normally. To update, download the new version and replace the app in Applications. To uninstall, quit it from its menu and move it to the Trash.
+The download is signed by Laldinsoft Ltd and notarized by Apple, so it opens normally. Versions after 0.3.0 update themselves: they check this page's releases at launch and once a day, install a new version outside regular hours and reopen. **Check for Updates…** in the menu does it on demand, and Settings ▸ Updates turns the automatic check or install off. Version 0.3.0 and earlier don't have this: download the new version once and replace the app in Applications. To uninstall, quit it from its menu and move it to the Trash.
 
 ## Build from source
 

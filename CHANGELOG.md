@@ -11,6 +11,19 @@
   your chart, is in front. Before, they showed only while Trading Clock itself
   was active. Corners are easier to grab: each reaches 24 points along both
   sides. At the minimum size the arrow points outward only.
+- Updates: **Check for Updates…** in the menu, and an automatic check at
+  launch and once a day against this repository's GitHub releases. A newer
+  version downloads, is checked (SHA-256, Laldinsoft's Developer ID signature,
+  Apple's notarization, Gatekeeper), replaces the running copy wherever it
+  lives in one step, and the clock reopens. If the disk can't swap the app in
+  one step, nothing is changed and you're asked to download by hand. Automatic
+  installs download when found but go in only outside regular hours and at
+  least ten minutes from any bell, before or after. Settings ▸
+  Updates turns automatic checking or installing off. If the app's folder
+  can't be written to, nothing is changed and the reason shows under
+  Settings ▸ Updates (or straight away after Check for Updates…).
+  **This starts with this release:** 0.3.0 and earlier have no updater, so
+  download this version once by hand.
 
 ## 0.3.0 — 2026-10-08
 
