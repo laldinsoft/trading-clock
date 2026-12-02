@@ -103,6 +103,9 @@ struct UpdateInstaller: Sendable {
         return false
         #endif
     }()
+    /// Told the staging folder's path when one is made (and nil when it is removed), so
+    /// a folder left by a crash can be swept at the next launch.
+    var recordStaging: (@Sendable (URL?) -> Void)?
     /// The atomic exchange; swapped out in tests to stand for a volume without it.
     /// Returns 0 or an errno.
     var exchange: @Sendable (String, String) -> Int32 = { a, b in
@@ -198,7 +201,7 @@ struct UpdateInstaller: Sendable {
     func prepare(_ release: ReleaseInfo, over installed: URL, current: AppVersion?) async throws -> Staged {
         if let current, !(release.version > current) { throw Failure.notNewer(release.version.description) }
         let fm = FileManager.default
-        let work = fm.temporaryDirectory.appendingPathComponent("TradingClockUpdate-\(UUID().uuidString)", isDirectory: true)
+        let work = fm.temporaryDirectory.appendingPathComponent("\(Self.workPrefix)\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: work) }
 
@@ -210,21 +213,36 @@ struct UpdateInstaller: Sendable {
         } catch {
             throw Failure.notWritable(installed.deletingLastPathComponent().path)
         }
+        // Noted before anything goes in, so a crash part-way leaves a folder the next
+        // launch knows is ours.
+        recordStaging?(folder)
         do {
             let app = try extractApp(from: dmg, into: folder)
             try verify(app: app, announced: release.version, current: current)
             return Staged(version: release.version, app: app, folder: folder, installed: installed, current: current)
         } catch {
             try? fm.removeItem(at: folder)
+            recordStaging?(nil)
             throw error
         }
     }
 
-    /// Checks the staged app again (time has passed since `prepare`), then exchanges it
-    /// with the installed one. Call from the main actor right after the final go-ahead;
-    /// nothing here waits.
-    func commit(_ staged: Staged) throws {
+    /// Checks the staged app again: time has passed since `prepare`. This can take a
+    /// second or more (`spctl` runs), so it comes *before* the final go-ahead, and
+    /// `swap` after it does nothing but the exchange.
+    func reverify(_ staged: Staged) throws {
         try verify(app: staged.app, announced: staged.version, current: staged.current)
+    }
+
+    /// Re-verify, then swap: a manual install, which has no quiet-time gate in between.
+    func commit(_ staged: Staged) throws {
+        try reverify(staged)
+        try swap(staged)
+    }
+
+    /// Exchanges the staged app with the installed one in a single rename. Quick: one
+    /// `access` check and one system call.
+    func swap(_ staged: Staged) throws {
         try Self.checkReplaceable(staged.installed)
         let status = exchange(staged.app.path, staged.installed.path)
         guard status == 0 else {
@@ -245,6 +263,31 @@ struct UpdateInstaller: Sendable {
             guard (info?["CFBundleShortVersionString"] as? String).flatMap(AppVersion.init) == staged.version else { return }
         }
         try? FileManager.default.removeItem(at: staged.folder)
+    }
+
+    /// The prefix of the download folders `prepare` makes in the temporary directory.
+    static let workPrefix = "TradingClockUpdate-"
+
+    /// At launch: removes what an earlier run left after a crash or a forced quit. Only
+    /// folders this app made: download folders by their prefix, and the one staging
+    /// folder it recorded, never the installed app or anything holding it.
+    static func sweepLeftovers(recordedStaging: String?, installed: URL, temporary: URL = FileManager.default.temporaryDirectory) -> [URL] {
+        let fm = FileManager.default
+        var removed: [URL] = []
+        if let names = try? fm.contentsOfDirectory(atPath: temporary.path) {
+            for name in names where name.hasPrefix(workPrefix) {
+                let u = temporary.appendingPathComponent(name)
+                if (try? fm.removeItem(at: u)) != nil { removed.append(u) }
+            }
+        }
+        if let path = recordedStaging, !path.isEmpty {
+            let folder = URL(fileURLWithPath: path).standardizedFileURL
+            let app = installed.standardizedFileURL.path
+            let safe = folder.path != "/" && folder.path != app && !app.hasPrefix(folder.path + "/")
+                && folder.pathComponents.count > 3
+            if safe, fm.fileExists(atPath: folder.path), (try? fm.removeItem(at: folder)) != nil { removed.append(folder) }
+        }
+        return removed
     }
 
     // MARK: Transfers

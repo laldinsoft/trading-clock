@@ -8,12 +8,15 @@ import XCTest
 @MainActor
 final class FakeBackend: UpdateBackend {
     var release: ReleaseInfo
-    var holdFetch = false, holdPrepare = false
+    var holdFetch = false, holdPrepare = false, holdReverify = false
     private(set) var fetchHold: CheckedContinuation<Void, Never>?
     private(set) var prepareHold: CheckedContinuation<Void, Never>?
-    var fetches = 0, prepares = 0, commits = 0, relaunches = 0
+    private(set) var reverifyHold: CheckedContinuation<Void, Never>?
+    /// `commits` counts swaps: the moment the installed app changes.
+    var fetches = 0, prepares = 0, reverifies = 0, commits = 0, relaunches = 0, sweeps = 0
     var discards: [Bool] = []
     var commitError: Error?
+    var reverifyError: Error?
 
     init(version: String = "0.4.0") {
         let json = """
@@ -38,7 +41,13 @@ final class FakeBackend: UpdateBackend {
                                       installed: URL(fileURLWithPath: "/nonexistent/Trading Clock.app"), current: current)
     }
 
-    func commit(_ staged: UpdateInstaller.Staged) throws {
+    func reverify(_ staged: UpdateInstaller.Staged) async throws {
+        reverifies += 1
+        if holdReverify { await withCheckedContinuation { reverifyHold = $0 } }
+        if let reverifyError { throw reverifyError }
+    }
+
+    func swap(_ staged: UpdateInstaller.Staged) throws {
         commits += 1
         if let commitError { throw commitError }
     }
@@ -46,9 +55,11 @@ final class FakeBackend: UpdateBackend {
     func discard(_ staged: UpdateInstaller.Staged, committed: Bool) { discards.append(committed) }
     func checkReplaceable() throws {}
     func relaunch() { relaunches += 1 }
+    func sweepLeftovers() { sweeps += 1 }
 
     func resumeFetch() { let c = fetchHold; fetchHold = nil; c?.resume() }
     func resumePrepare() { let c = prepareHold; prepareHold = nil; c?.resume() }
+    func resumeReverify() { let c = reverifyHold; reverifyHold = nil; c?.resume() }
 }
 
 @MainActor
@@ -168,6 +179,68 @@ final class UpdaterTests: XCTestCase {
         XCTAssertEqual(backend.relaunches, 1)
         XCTAssertEqual(backend.discards, [true])
         XCTAssertNil(u.staged)
+    }
+
+    /// QA round 2 (U1): the quiet window closes *while the staged app is re-verified*.
+    /// The final go-ahead comes after that, so nothing is swapped.
+    func testQuietTimeEndingDuringCommitTimeVerificationKeepsItStaged() async {
+        let u = makeUpdater()
+        quiet = false
+        await u.check(userInitiated: false)
+        XCTAssertNotNil(u.staged)
+        XCTAssertEqual(backend.reverifies, 0, "a busy minute costs no verification")
+
+        quiet = true
+        backend.holdReverify = true
+        let tick = Task { await u.tick() }
+        await until { backend.reverifyHold != nil }
+        quiet = false  // 09:19:59 became 09:20:00 while spctl ran
+        backend.resumeReverify()
+        await tick.value
+        XCTAssertEqual(backend.reverifies, 1)
+        XCTAssertEqual(backend.commits, 0, "no swap after the window closed")
+        XCTAssertEqual(backend.relaunches, 0)
+        XCTAssertNotNil(u.staged, "still staged")
+        XCTAssertEqual(u.state, .ready(AppVersion("0.4.0")!))
+        XCTAssertFalse(u.busy)
+
+        backend.holdReverify = false
+        quiet = true
+        await u.tick()
+        XCTAssertEqual(backend.reverifies, 2, "verified again before the later swap")
+        XCTAssertEqual(backend.commits, 1)
+        XCTAssertEqual(backend.relaunches, 1)
+    }
+
+    func testSwitchingOffDuringCommitTimeVerificationKeepsItStaged() async {
+        let u = makeUpdater()
+        quiet = false
+        await u.check(userInitiated: false)
+        quiet = true
+        backend.holdReverify = true
+        let tick = Task { await u.tick() }
+        await until { backend.reverifyHold != nil }
+        autoInstall = false
+        backend.resumeReverify()
+        await tick.value
+        XCTAssertEqual(backend.commits, 0)
+        XCTAssertNotNil(u.staged)
+    }
+
+    func testAFailedReverificationDropsTheStagedUpdate() async {
+        backend.reverifyError = UpdateInstaller.Failure.untrustedApp("changed")
+        let u = makeUpdater()
+        await u.check(userInitiated: false)
+        XCTAssertEqual(backend.commits, 0)
+        XCTAssertEqual(backend.discards, [false])
+        XCTAssertNil(u.staged)
+        if case .failed = u.state {} else { XCTFail("\(u.state)") }
+    }
+
+    func testStartSweepsLeftovers() {
+        let u = makeUpdater()
+        u.start()
+        XCTAssertEqual(backend.sweeps, 1)
     }
 
     func testSwitchingAutomaticInstallsOffMidDownloadKeepsItStaged() async {
