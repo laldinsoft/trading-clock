@@ -46,7 +46,9 @@ final class SessionRowLadderTests: XCTestCase {
     }
 
     /// The row as the clock builds it at `at`, and the candidate that wins at `size`.
-    static func winner(at: Date, size: CGSize, options: LineOptions = ladderOptions, badge: SimulationBadge? = nil) -> (row: SessionRow, result: Result) {
+    static func winner(at: Date, size: CGSize, options: LineOptions = ladderOptions, badge: SimulationBadge? = nil,
+                       calendar: NYSECalendar? = nil) -> (row: SessionRow, result: Result) {
+        let cal = calendar ?? Self.cal
         let line = ClockLogic.sessionLine(at: at, calendar: cal, options: options)
         let chips = WorldMarket.all.map { WorldChip(market: $0, now: at) }
         let layout = ClockView.Layout(size: size, showInfo: true, showLocal: true, showSeconds: true)
@@ -105,6 +107,25 @@ final class SessionRowLadderTests: XCTestCase {
                 }
             }
         }
+    }
+
+    /// The writer's "No trading tomorrow" (an overrides closure) is shorter than
+    /// "Tomorrow Thanksgiving Day" in every form, so it lands no later on the ladder.
+    func testNoTradingTomorrowFitsNoWorseThanAHoliday() {
+        _ = NSApplication.shared
+        let thanksgivingEve = Day(2026, 11, 25).at(hour: 20, minute: 30)
+        // Wednesday 2 December, with Thursday 3 December closed by the overrides file.
+        let fileClosure = NYSECalendar(overrides: .init(closed: ["2026-12-03"]))
+        let evening = Day(2026, 12, 2).at(hour: 20, minute: 30)
+        var table = ""
+        for s in Self.sizes {
+            let (_, holiday) = Self.winner(at: thanksgivingEve, size: s)
+            let (_, noTrading) = Self.winner(at: evening, size: s, calendar: fileClosure)
+            XCTAssertLessThanOrEqual(noTrading.rung, holiday.rung, "\(s)")
+            XCTAssertNotEqual(noTrading.rung, 11)
+            table += "LADDER no-trading \(Int(s.width))x\(Int(s.height)): rung \(noTrading.rung) · \(noTrading.shows)\n"
+        }
+        print(table)
     }
 
     func testCountdownModeFitsAtTheMinimumWithoutCutting() {

@@ -34,7 +34,7 @@ final class SessionLadderTests: XCTestCase {
         for (t, forms) in cases { XCTAssertEqual(line(t).notice?.forms, forms, "\(t)") }
         let c = NYSECalendar(overrides: .init(closed: ["2026-12-03", "2026-12-04"]))
         XCTAssertEqual(ClockLogic.sessionLine(at: Day(2026, 12, 2).at(hour: 21, minute: 0), calendar: c, options: LineOptions()).notice?.forms,
-                       ["Market closed tomorrow", "Market closed tomorrow", "Market closed tmrw"])
+                       ["No trading tomorrow", "No trading tomorrow", "No trading tmrw"])
         XCTAssertEqual(ClockLogic.sessionLine(at: Day(2026, 12, 3).at(hour: 12, minute: 0), calendar: c, options: LineOptions()).notice?.forms,
                        ["Market holiday", "Market holiday", "Market holiday"])
     }

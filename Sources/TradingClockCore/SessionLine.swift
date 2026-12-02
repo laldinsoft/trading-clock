@@ -34,23 +34,28 @@ public struct CustomAlert: Codable, Equatable, Hashable, Identifiable, Sendable 
     }
 
     public func occurs(on day: Day, calendar: NYSECalendar) -> Bool {
-        guard enabled else { return false }
+        guard enabled, isValid else { return false }
         if let date { return day == date }
         guard weekdays.contains(day.weekday) else { return false }
         if skipHolidays, !day.isWeekend, !calendar.isTradingDay(day) { return false }
         return true
     }
 
-    public func time(on day: Day) -> Date { day.at(hour: hour, minute: minute) }
+    /// The alert's time on `day`, or nil if its stored hour and minute can't make one.
+    /// Never traps on saved data.
+    public func time(on day: Day) -> Date? {
+        guard isValid else { return nil }
+        return NewYork.calendar.date(from: DateComponents(year: day.year, month: day.month, day: day.day,
+                                                          hour: hour, minute: minute))
+    }
 
     /// Its times in `(from, to]`.
     public func times(after from: Date, through to: Date, calendar: NYSECalendar) -> [Date] {
-        guard to > from else { return [] }
+        guard to > from, isValid, enabled else { return [] }
         var day = Day(from), out: [Date] = []
         let last = Day(to)
         while day <= last {
-            let t = time(on: day)
-            if t > from, t <= to, occurs(on: day, calendar: calendar) { out.append(t) }
+            if let t = time(on: day), t > from, t <= to, occurs(on: day, calendar: calendar) { out.append(t) }
             day = day.adding(days: 1)
         }
         return out
@@ -58,13 +63,48 @@ public struct CustomAlert: Codable, Equatable, Hashable, Identifiable, Sendable 
 
     /// The next time at or after `date`, within a fortnight.
     public func next(atOrAfter date: Date, calendar: NYSECalendar) -> Date? {
+        guard isValid, enabled else { return nil }
         var day = Day(date)
         for _ in 0..<15 {
-            let t = time(on: day)
-            if t >= date, occurs(on: day, calendar: calendar) { return t }
+            if let t = time(on: day), t >= date, occurs(on: day, calendar: calendar) { return t }
             day = day.adding(days: 1)
         }
         return nil
+    }
+
+    // MARK: Saved alerts
+
+    /// The most alerts kept; the Settings list stops adding at this many.
+    public static let maxCount = 20
+
+    /// A time of day, weekdays 1–7, and (for a one-date alert) a real date.
+    public var isValid: Bool {
+        (0...23).contains(hour) && (0...59).contains(minute) && weekdays.allSatisfy { (1...7).contains($0) }
+            && (date.map { Day(iso: $0.description) == $0 } ?? true)
+    }
+
+    /// Saved alerts as the app may use them: invalid ones dropped, the first of any
+    /// repeated id kept, and at most `maxCount`, the first ones.
+    public static func sanitized(_ alerts: [CustomAlert]) -> [CustomAlert] {
+        var seen = Set<UUID>(), out: [CustomAlert] = []
+        for a in alerts where a.isValid && !seen.contains(a.id) {
+            seen.insert(a.id)
+            out.append(a)
+            if out.count == maxCount { break }
+        }
+        return out
+    }
+
+    /// Reads saved alerts one record at a time, so a broken record loses only itself;
+    /// then `sanitized`. Data that isn't a JSON list gives none.
+    public static func load(_ data: Data?) -> [CustomAlert] {
+        guard let data else { return [] }
+        struct Lenient: Decodable {
+            let alert: CustomAlert?
+            init(from decoder: Decoder) throws { alert = try? CustomAlert(from: decoder) }
+        }
+        guard let list = try? JSONDecoder().decode([Lenient].self, from: data) else { return [] }
+        return sanitized(list.compactMap(\.alert))
     }
 }
 
@@ -359,8 +399,10 @@ extension ClockLogic {
         }
         if !tomorrow.isWeekend, !calendar.isTradingDay(tomorrow) {
             guard let rule = calendar.holidayName(tomorrow) else {
-                // Not "Tomorrow closed": after the phase word it read "Closed · Tomorrow closed".
-                return Notice("Market closed tomorrow", nil, "Market closed tmrw")
+                // Neither "Tomorrow closed" nor "Market closed tomorrow": after the phase word
+                // both said "closed" twice ("Closed · Tomorrow closed"). "No trading" says what
+                // is known, that tomorrow isn't a trading day.
+                return Notice("No trading tomorrow", nil, "No trading tmrw")
             }
             let n = HolidayNames.display(rule)
             return Notice("Tomorrow \(n.full)", "Tomorrow \(n.short)", "Tmrw \(n.short)")

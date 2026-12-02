@@ -150,7 +150,7 @@ final class UpdaterTests: XCTestCase {
         let install = Task { await u.installPending() }
         await until { backend.prepareHold != nil }
         await u.check(userInitiated: true)
-        XCTAssertEqual(prompts.informed, ["Trading Clock is already checking or installing."])
+        XCTAssertEqual(prompts.informed, ["An update check or install is already running."])
         backend.resumePrepare()
         await install.value
     }

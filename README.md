@@ -23,17 +23,21 @@ an eye on London and Tokyo beside the session line.
   and 30 minutes, each stage its own colour, with a countdown to the next one. A
   soft tick and a short phrase mark each stage ("Fifteen minute range set").
 - **Session line** the rest of the day: "Pre-market", "Open", "After-hours", "Closed",
-  with a note when the day is unusual, said ahead of time: "Pre-market · Early close
-  13:00" from 04:00, and the evening before, "Closed · Tomorrow Thanksgiving Day". A
-  countdown to the next boundary can replace it in Settings.
-- **Candle countdown.** In regular hours, once the opening range is done, the line
-  counts to the next candle close: "5m closes in 2:13". Choose 1, 3, 5, 15, 30 or 60
-  minutes, with an optional soft tick at each close.
-- **Heads-up.** Optionally 1, 5 or 10 minutes before the open, the close and the
-  after-hours close: a soft double tick and "Open in 4:59" on the line.
-- **Your own alerts.** A New York time and a label, on chosen weekdays or one date,
-  with a chime and/or the label spoken. The line counts down from five minutes
-  before ("CPI in 3:00").
+  with a note when the day is unusual, given ahead of time: the evening before
+  ("Closed · Tomorrow Thanksgiving Day", "Closed · Tomorrow early close 13:00") and
+  through pre-market ("Pre-market · Early close 13:00"). On a small clock the note
+  shortens ("Tmrw MLK Day") instead of the text shrinking. A countdown to the next
+  boundary can replace the session name in Settings.
+- **Candle countdown.** From 10:00, once the opening range is done, the line counts
+  to the next candle close: "5m closes in 2:13". Candles of 1, 3, 5, 15 or 30 minutes
+  or an hour count from 09:30, and the last one ends at the close. A soft tick at
+  each close is optional.
+- **Heads-up.** Five minutes before the open, the close and the after-hours close,
+  a soft double tick, and the line counts down: "Open in 4:59". Settings changes it
+  to 1 or 10 minutes, or off.
+- **Your own alerts.** Up to 20, each a New York time and a label, on chosen weekdays
+  or one date. Each chimes, speaks its label, or both, and the line counts down from
+  five minutes before: "CPI in 3:00".
 - **London and Tokyo at a glance.** Two small chips beside the session line say
   whether each market is open and when that changes, in New York time:
   "LDN closes 11:30 · 3h 15m", "TYO lunch 22:30". Exchange hours, holidays, Tokyo's
@@ -45,22 +49,30 @@ an eye on London and Tokyo beside the session line.
 - **Stays out of the way.** Never takes focus from the chart, optional click-through,
   adjustable opacity, on every Space. No Dock icon; a menu bar clock holds the menu.
 - **Private.** No account, no telemetry. The app goes online for three things only:
-  the update check, which asks this repository's GitHub releases at launch and once
-  a day and downloads a new version when there is one (turn it off in Settings ▸
-  Updates); and two optional calendar checks: Polygon.io if you paste a key, and the
-  official UK and Japanese holiday lists if you turn that on.
+  the update check, which reads this repository's GitHub releases at launch and once
+  a day and downloads a new version when there is one; the Polygon.io check, if you
+  paste a key; and the official UK and Japanese holiday lists, if you turn them on.
+  Settings ▸ Updates turns the update check off.
 
 ![London and Tokyo chips beside the session line in pre-market](docs/markets.png)
 
 ## Download
 
-**[Download Trading Clock for Mac](https://github.com/laldinsoft/trading-clock/releases/latest/download/TradingClock.dmg)** (about 2.3 MB, macOS 14 or later, Apple Silicon or Intel)
+**[Download Trading Clock for Mac](https://github.com/laldinsoft/trading-clock/releases/latest/download/TradingClock.dmg)** (macOS 14 or later, Apple Silicon or Intel)
 
 1. Open the downloaded `TradingClock.dmg`.
 2. Drag **Trading Clock** onto the **Applications** folder in that window.
 3. Open Trading Clock from Applications. The clock appears top-right and a clock icon appears in the menu bar.
 
-The download is signed by Laldinsoft Ltd and notarized by Apple, so it opens normally. Versions after 0.3.0 update themselves: they check this page's releases at launch and once a day, install a new version outside regular hours and reopen. **Check for Updates…** in the menu does it on demand, and Settings ▸ Updates turns the automatic check or install off. Version 0.3.0 and earlier don't have this: download the new version once and replace the app in Applications. To uninstall, quit it from its menu and move it to the Trash.
+The download is signed by Laldinsoft Ltd and notarized by Apple, so it opens normally. To uninstall, quit it from its menu and move it to the Trash.
+
+### Updates
+
+From 0.4.0, Trading Clock updates itself. It checks this repository's releases at launch and once a day and downloads a new version when there is one. The new version goes in only if its checksum matches and it is signed by Laldinsoft and notarized by Apple; it then replaces the app in one step, wherever the app is kept, and the clock reopens. Automatic installs wait until outside regular hours and at least ten minutes from any bell.
+
+**Check for Updates…** in the menu checks at once. Settings ▸ Updates turns off automatic checking, or only automatic installing; with installing off, a new version waits in the menu as **Install X.Y.Z and Relaunch**.
+
+Version 0.3.0 and earlier have no updater: download the new version once, by hand, and replace the app in Applications.
 
 ## Build from source
 
@@ -79,7 +91,8 @@ See [RELEASING.md](RELEASING.md) for the signed, notarized release process.
 
 From the menu bar icon (or a right-click on the clock) you can mute, toggle
 click-through, open Settings, test every sound, simulate any event ten seconds
-before it happens, tour the whole day in two minutes, and turn on Launch at Login.
+before it happens (the clock returns to real time 30 seconds after it), tour the
+whole day in two minutes, check for updates, and turn on Launch at Login.
 
 | Action | How |
 |---|---|
@@ -88,6 +101,7 @@ before it happens, tour the whole day in two minutes, and turn on Launch at Logi
 | Menu | right-click the clock, or the menu bar icon |
 | Mute / click-through | ⌘M / ⌘T from the menu |
 | Preview a transition | Simulate ▸ 10 s before … |
+| Check for updates | **Check for Updates…** from the menu |
 
 Settings let you choose, per event, whether it chimes and whether it speaks. By
 default every event chimes, and only the open and the four range stages speak.

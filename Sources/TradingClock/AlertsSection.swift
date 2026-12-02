@@ -20,7 +20,7 @@ struct AlertsSection: View {
                 .disabled(settings.customAlerts.count >= AppSettings.maxAlerts)
                 Spacer()
             }
-            Text("Times are New York time. The session line counts down from five minutes before. A spoken label uses the Mac's own voice.")
+            Text("Times are New York time. The session line counts down from five minutes before. The chime is the pre-market bell, and a spoken label uses the Mac's system voice.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -35,7 +35,7 @@ private struct AlertRow: View {
     private static let days: [(Int, String)] = [(2, "M"), (3, "T"), (4, "W"), (5, "T"), (6, "F"), (7, "S"), (1, "S")]
 
     private var time: Binding<Date> {
-        Binding(get: { Day(Date()).at(hour: alert.hour, minute: alert.minute) },
+        Binding(get: { alert.time(on: Day(Date())) ?? Day(Date()).at(hour: 8, minute: 30) },
                 set: {
                     let c = NewYork.calendar.dateComponents([.hour, .minute], from: $0)
                     alert.hour = c.hour ?? alert.hour; alert.minute = c.minute ?? alert.minute
@@ -55,15 +55,15 @@ private struct AlertRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Toggle("", isOn: $alert.enabled).labelsHidden().help("On or off")
+                Toggle("", isOn: $alert.enabled).labelsHidden().help("Turn this alert on or off")
                 DatePicker("", selection: time, displayedComponents: .hourAndMinute)
                     .labelsHidden()
                     .environment(\.timeZone, NewYork.timeZone)
-                TextField("Label, e.g. CPI", text: $alert.label).textFieldStyle(.roundedBorder)
+                TextField("Label, such as CPI", text: $alert.label).textFieldStyle(.roundedBorder)
                 Button { sounds.preview(alert) } label: { Image(systemName: "play.circle") }
-                    .buttonStyle(.borderless).help("Play")
+                    .buttonStyle(.borderless).help("Play this alert")
                 Button(role: .destructive, action: delete) { Image(systemName: "minus.circle") }
-                    .buttonStyle(.borderless).help("Remove")
+                    .buttonStyle(.borderless).help("Remove this alert")
             }
             HStack(spacing: 8) {
                 Picker("", selection: once) {

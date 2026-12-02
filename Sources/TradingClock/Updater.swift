@@ -103,7 +103,7 @@ final class Updater {
         case .available(let v): return "Version \(v) is available\(checked)"
         case .downloading(let v): return "Downloading \(v)…"
         case .ready(let v):
-            return autoInstall() ? "Version \(v) is ready and will install when the market is quiet" : "Version \(v) is ready to install"
+            return autoInstall() ? "Version \(v) is ready and installs outside regular hours, clear of any bell" : "Version \(v) is ready to install"
         case .failed(let why): return "Failed: \(why)"
         }
     }
@@ -146,7 +146,7 @@ final class Updater {
             return
         }
         guard !busy else {
-            if userInitiated { prompts.inform("Trading Clock is already checking or installing.", "Try again in a moment.") }
+            if userInitiated { prompts.inform("An update check or install is already running.", "Try again in a moment.") }
             return
         }
         busy = true
@@ -162,7 +162,7 @@ final class Updater {
             } else {
                 pending = nil
                 state = .upToDate
-                if userInitiated { prompts.inform("Trading Clock is up to date.", "You have version \(current?.description ?? "?"), the latest.") }
+                if userInitiated { prompts.inform("Trading Clock is up to date.", "You have \(current?.description ?? "this version"), and there is no newer release.") }
             }
         } catch {
             if !userInitiated { lastChecked = Date() }  // don't retry a failing feed every minute
@@ -349,7 +349,7 @@ final class AlertPrompts: UpdatePrompts {
     func offer(_ release: ReleaseInfo, current: AppVersion?) -> Bool {
         let a = NSAlert()
         a.messageText = "Trading Clock \(release.version) is available."
-        a.informativeText = "You have \(current?.description ?? "an older version"). It installs over this copy and the clock reopens in a moment."
+        a.informativeText = "You have \(current?.description ?? "an older version"). Installing replaces this copy and reopens the clock."
         a.addButton(withTitle: "Install and Relaunch")
         a.addButton(withTitle: "Not Now")
         a.addButton(withTitle: "Release Notes")

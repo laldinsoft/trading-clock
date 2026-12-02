@@ -30,7 +30,7 @@ final class AppSettings {
     var customAlerts: [CustomAlert] {
         didSet { if let data = try? JSONEncoder().encode(customAlerts) { d.set(data, forKey: "customAlerts") } }
     }
-    static let maxAlerts = 20
+    static let maxAlerts = CustomAlert.maxCount
     /// Polygon.io key for the optional online holiday check; empty means off. Kept in
     /// the Keychain, not the preferences.
     ///
@@ -46,7 +46,7 @@ final class AppSettings {
                 polygonKeyError = nil
                 d.removeObject(forKey: PolygonKey.legacyDefaultsKey)
             } catch {
-                polygonKeyError = "Couldn't save the key: \(error.localizedDescription)"
+                polygonKeyError = "The key wasn't changed. Keychain error: \(error.localizedDescription)"
                 // @Observable makes this a computed property, so setting it here runs
                 // this observer again; the flag stops that.
                 revertingKey = true
@@ -91,7 +91,8 @@ final class AppSettings {
         (candleMinutes, candleTick) = Self.migrateCandle(d)
         candleCountdown = d.bool(forKey: "candleCountdown")
         headsUpMinutes = HeadsUp.choices.contains(d.integer(forKey: "headsUpMinutes")) ? d.integer(forKey: "headsUpMinutes") : 0
-        customAlerts = d.data(forKey: "customAlerts").flatMap { try? JSONDecoder().decode([CustomAlert].self, from: $0) } ?? []
+        // Checked before anything uses them: bad records dropped, ids unique, at most 20.
+        customAlerts = CustomAlert.load(d.data(forKey: "customAlerts"))
         polygonAPIKey = PolygonKey.migrate(defaults: d, store: secret)
         checkWorldHolidays = d.bool(forKey: "checkWorldHolidays")
         autoCheckUpdates = d.bool(forKey: "autoCheckUpdates")
