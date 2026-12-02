@@ -13,7 +13,7 @@ final class FakeBackend: UpdateBackend {
     private(set) var prepareHold: CheckedContinuation<Void, Never>?
     private(set) var reverifyHold: CheckedContinuation<Void, Never>?
     /// `commits` counts swaps: the moment the installed app changes.
-    var fetches = 0, prepares = 0, reverifies = 0, commits = 0, relaunches = 0, sweeps = 0
+    var fetches = 0, prepares = 0, reverifies = 0, commits = 0, relaunches = 0
     var discards: [Bool] = []
     var commitError: Error?
     var reverifyError: Error?
@@ -55,7 +55,6 @@ final class FakeBackend: UpdateBackend {
     func discard(_ staged: UpdateInstaller.Staged, committed: Bool) { discards.append(committed) }
     func checkReplaceable() throws {}
     func relaunch() { relaunches += 1 }
-    func sweepLeftovers() { sweeps += 1 }
 
     func resumeFetch() { let c = fetchHold; fetchHold = nil; c?.resume() }
     func resumePrepare() { let c = prepareHold; prepareHold = nil; c?.resume() }
@@ -237,10 +236,27 @@ final class UpdaterTests: XCTestCase {
         if case .failed = u.state {} else { XCTFail("\(u.state)") }
     }
 
-    func testStartSweepsLeftovers() {
-        let u = makeUpdater()
+    /// QA round 3 (U2, P1): the launch-time sweep is gone. Given a path recorded under
+    /// the old key and a folder with the old download prefix, the real updater's
+    /// `start()` deletes neither.
+    func testStartDeletesNothing() throws {
+        let fm = FileManager.default
+        let recorded = fm.temporaryDirectory.appendingPathComponent("QA-recorded-\(UUID().uuidString)", isDirectory: true)
+        let prefixed = fm.temporaryDirectory.appendingPathComponent("TradingClockUpdate-QA-\(UUID().uuidString)", isDirectory: true)
+        for d in [recorded, prefixed] {
+            try fm.createDirectory(at: d, withIntermediateDirectories: true)
+            try Data("keep".utf8).write(to: d.appendingPathComponent("marker"))
+        }
+        UserDefaults.standard.set(recorded.path, forKey: "updateStagingFolder")
+        defer {
+            UserDefaults.standard.removeObject(forKey: "updateStagingFolder")
+            try? fm.removeItem(at: recorded); try? fm.removeItem(at: prefixed)
+        }
+        let model = ClockModel(settings: AppSettings.shared)
+        let u = Updater.live(settings: AppSettings.shared, model: model)
         u.start()
-        XCTAssertEqual(backend.sweeps, 1)
+        XCTAssertTrue(fm.fileExists(atPath: recorded.appendingPathComponent("marker").path))
+        XCTAssertTrue(fm.fileExists(atPath: prefixed.appendingPathComponent("marker").path))
     }
 
     func testSwitchingAutomaticInstallsOffMidDownloadKeepsItStaged() async {

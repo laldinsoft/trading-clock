@@ -195,34 +195,6 @@ final class UpdateInstallerTests: XCTestCase {
         XCTAssertEqual(version(of: installed), "0.3.0")
     }
 
-    // MARK: Leftovers after a crash (QA round 2, P3)
-
-    func testLaunchSweepRemovesOnlyWhatTheUpdaterMade() throws {
-        let tmp = dir.appendingPathComponent("tmp", isDirectory: true)
-        for name in ["TradingClockUpdate-1", "TradingClockUpdate-2", "SomethingElse", "TradingClock"] {
-            try fm.createDirectory(at: tmp.appendingPathComponent(name), withIntermediateDirectories: true)
-        }
-        let staging = dir.appendingPathComponent("TemporaryItems/NSIRD_TradingClock_abc", isDirectory: true)
-        try fm.createDirectory(at: staging.appendingPathComponent("Trading Clock.app"), withIntermediateDirectories: true)
-        let installed = try makeApp(in: "Applications", version: "0.4.0")
-
-        let removed = UpdateInstaller.sweepLeftovers(recordedStaging: staging.path, installed: installed, temporary: tmp)
-        XCTAssertEqual(Set(removed.map(\.lastPathComponent)), ["TradingClockUpdate-1", "TradingClockUpdate-2", "NSIRD_TradingClock_abc"])
-        XCTAssertEqual(try fm.contentsOfDirectory(atPath: tmp.path).sorted(), ["SomethingElse", "TradingClock"])
-        XCTAssertEqual(version(of: installed), "0.4.0")
-    }
-
-    func testLaunchSweepNeverTouchesTheInstalledApp() throws {
-        let installed = try makeApp(in: "Applications", version: "0.4.0")
-        let empty = dir.appendingPathComponent("empty", isDirectory: true)
-        try fm.createDirectory(at: empty, withIntermediateDirectories: true)
-        // A recorded path that is the app, or a folder holding it, is refused.
-        for recorded in [installed.path, installed.deletingLastPathComponent().path, "/"] {
-            XCTAssertEqual(UpdateInstaller.sweepLeftovers(recordedStaging: recorded, installed: installed, temporary: empty), [])
-        }
-        XCTAssertEqual(version(of: installed), "0.4.0")
-    }
-
     // MARK: Size caps
 
     private func localRelease(image: URL, checksum: URL) throws -> ReleaseInfo {

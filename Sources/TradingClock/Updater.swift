@@ -18,8 +18,6 @@ protocol UpdateBackend: AnyObject {
     func discard(_ staged: UpdateInstaller.Staged, committed: Bool)
     func checkReplaceable() throws
     func relaunch()
-    /// At launch: remove what a crashed earlier run left behind.
-    func sweepLeftovers()
 }
 
 /// Asks before anything visible happens; replaced in tests.
@@ -113,7 +111,7 @@ final class Updater {
     // MARK: Schedule
 
     func start() {
-        backend.sweepLeftovers()
+        // No cleanup of earlier runs here: see UpdateInstaller.workPrefix.
         timer?.invalidate()
         // Every minute: install a staged update if the moment is quiet; otherwise, is a
         // daily check due?
@@ -295,12 +293,8 @@ final class LiveUpdateBackend: UpdateBackend {
     private let feed: URL
     private let app = Bundle.main.bundleURL
 
-    /// Where the staging folder of an update in progress is noted, for the next launch's sweep.
-    nonisolated static let stagingKey = "updateStagingFolder"
-
     init(current: AppVersion?) {
         installer.userAgent = "TradingClock/\(current?.description ?? "unknown")"
-        installer.recordStaging = { url in UserDefaults.standard.set(url?.path, forKey: LiveUpdateBackend.stagingKey) }
         feed = Self.feedURL()
     }
 
@@ -336,20 +330,10 @@ final class LiveUpdateBackend: UpdateBackend {
 
     func discard(_ staged: UpdateInstaller.Staged, committed: Bool) {
         UpdateInstaller.discard(staged, committed: committed)
-        if !FileManager.default.fileExists(atPath: staged.folder.path) {
-            UserDefaults.standard.removeObject(forKey: Self.stagingKey)
-        }
     }
 
     func checkReplaceable() throws { try UpdateInstaller.checkReplaceable(app) }
     func relaunch() { Updater.relaunch(app) }
-
-    func sweepLeftovers() {
-        let removed = UpdateInstaller.sweepLeftovers(recordedStaging: UserDefaults.standard.string(forKey: Self.stagingKey),
-                                                     installed: app)
-        UserDefaults.standard.removeObject(forKey: Self.stagingKey)
-        for u in removed { NSLog("Trading Clock: removed a leftover update folder %@", u.lastPathComponent) }
-    }
 }
 
 @MainActor
