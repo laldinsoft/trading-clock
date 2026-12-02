@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var installUpdateItem: NSMenuItem!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        buildMainMenu()
         buildMenu()
         panel = ClockPanel(model: model, settings: settings, menu: menu)
         panel.ignoresMouseEvents = settings.clickThrough
@@ -42,7 +43,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let i = args.firstIndex(of: "--simulate"), i + 1 < args.count,
               let kind = EventKind.allCases.first(where: { $0.key == args[i + 1] }) else { return }
         let seconds = i + 2 < args.count ? TimeInterval(args[i + 2]) ?? 10 : 10
-        model.simulate(kind, secondsBefore: seconds)
+        // A launch argument is for screenshots and checks: it stays until the app quits.
+        model.simulate(kind, secondsBefore: seconds, staysSimulated: true)
     }
 
     /// `--snapshot <png path> [width height]` renders the clock view to a file and quits.
@@ -70,7 +72,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// Opening the app again while it runs (Finder, Spotlight, the Dock) shows the clock
+    /// and Settings. With click-through on and the menu-bar icon hidden by a full menu
+    /// bar, that is the way back to the settings and to Quit.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !panel.isVisible { panel.orderFrontRegardless() }
+        openSettings()
+        return false
+    }
+
     // MARK: Menu
+
+    /// The app has no menu bar of its own (it is an accessory), but text fields only get
+    /// ⌘X, ⌘C, ⌘V, ⌘A and ⌘Z through a main menu's Edit items. Checked: without it,
+    /// ⌘A did nothing in the Polygon key field.
+    private func buildMainMenu() {
+        let main = NSMenu()
+        let appItem = NSMenuItem(), app = NSMenu()
+        app.addItem(withTitle: "Quit Trading Clock", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = app
+        main.addItem(appItem)
+        let editItem = NSMenuItem(), edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = edit
+        main.addItem(editItem)
+        let windowItem = NSMenuItem(), window = NSMenu(title: "Window")
+        window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowItem.submenu = window
+        main.addItem(windowItem)
+        NSApp.mainMenu = main
+    }
 
     private func buildMenu() {
         menu.delegate = self

@@ -149,8 +149,6 @@ public enum UpdateTiming {
     /// Whether a check is due: none yet, or the last was at least `interval` ago (or in
     /// the future, after a clock change).
     public static func checkIsDue(last: Date?, now: Date, interval: TimeInterval = 24 * 3600) -> Bool {
-        guard let last else { return true }
-        let elapsed = now.timeIntervalSince(last)
-        return elapsed >= interval || elapsed < 0
+        Schedule.isDue(last: last, now: now, interval: interval)
     }
 }

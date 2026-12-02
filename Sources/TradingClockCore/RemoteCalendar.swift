@@ -24,10 +24,11 @@ public enum RemoteCalendar {
     /// NYSE closures and early closes from the feed, as overrides to merge in.
     public static func overrides(from entries: [Entry]) -> NYSECalendar.Overrides {
         var o = NYSECalendar.Overrides()
-        for e in entries where e.exchange.uppercased() == "NYSE" && Day(iso: e.date) != nil {
+        for e in entries where e.exchange.uppercased() == "NYSE" {
+            guard let day = Day(iso: e.date)?.description else { continue }
             switch e.status.lowercased() {
-            case "closed": o.closed.append(e.date)
-            case "early-close": o.earlyClose.append(e.date)
+            case "closed": o.closed.append(day)
+            case "early-close": o.earlyClose.append(day)
             default: break
             }
         }

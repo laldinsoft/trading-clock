@@ -17,10 +17,15 @@ public struct WorldMarket: Sendable, Identifiable {
     /// Manual and online corrections: extra closures, half days (London 12:30, Tokyo
     /// morning session only), and rule holidays that are not observed.
     public let overrides: NYSECalendar.Overrides
+    private let openDays: Set<Day>, closedDays: Set<Day>, halfDays: Set<Day>
 
     public init(_ exchange: Exchange, overrides: NYSECalendar.Overrides = .init()) {
         self.exchange = exchange
-        self.overrides = overrides
+        let o = overrides.normalized().overrides
+        self.overrides = o
+        openDays = Set(o.open.compactMap(Day.init(iso:)))
+        closedDays = Set(o.closed.compactMap(Day.init(iso:)))
+        halfDays = Set(o.earlyClose.compactMap(Day.init(iso:)))
         var c = Calendar(identifier: .gregorian)
         c.timeZone = TimeZone(identifier: exchange == .london ? "Europe/London" : "Asia/Tokyo")!
         c.locale = Locale(identifier: "en_US_POSIX")
@@ -42,15 +47,15 @@ public struct WorldMarket: Sendable, Identifiable {
     }
 
     public func isTradingDay(_ day: Day) -> Bool {
-        if overrides.open.contains(day.description) { return !day.isWeekend }
-        if overrides.closed.contains(day.description) { return false }
+        if openDays.contains(day) { return !day.isWeekend }
+        if closedDays.contains(day) { return false }
         return !day.isWeekend && holidayName(day) == nil
     }
 
     /// Continuous trading windows on a local day; two for Tokyo's lunch break, none when closed.
     public func windows(on day: Day) -> [DateInterval] {
         guard isTradingDay(day) else { return [] }
-        let halfDay = overrides.earlyClose.contains(day.description)
+        let halfDay = halfDays.contains(day)
         switch exchange {
         case .london:
             // 08:00–16:30, or 12:30 on Christmas Eve and New Year's Eve.
@@ -97,15 +102,22 @@ public struct WorldMarket: Sendable, Identifiable {
     /// Chip text in New York time: "closes 11:30", "lunch 22:30", "back 23:30",
     /// "opens 20:00", or "opens Mon 03:00" with no countdown when it is a day or more away.
     public func chip(at now: Date) -> (label: String, countdown: String?) {
+        let c = chipParts(at: now)
+        return (c.label, c.countdown)
+    }
+
+    /// The chip's state and text from one status lookup.
+    public func chipParts(at now: Date) -> (state: Status.State, label: String, countdown: String?) {
         let s = status(at: now)
         let remaining = s.changeAt.timeIntervalSince(now)
         switch s.state {
-        case .open: return ("\(s.breaksForLunch ? "lunch" : "closes") \(Self.nyTime.string(from: s.changeAt))", Countdown.short(remaining))
-        case .lunch: return ("back \(Self.nyTime.string(from: s.changeAt))", Countdown.short(remaining))
+        case .open:
+            return (.open, "\(s.breaksForLunch ? "lunch" : "closes") \(Self.nyTime.string(from: s.changeAt))", Countdown.short(remaining))
+        case .lunch: return (.lunch, "back \(Self.nyTime.string(from: s.changeAt))", Countdown.short(remaining))
         case .closed:
             let prefix = s.holiday == nil ? "" : "holiday, "
-            if remaining >= 86_400 { return ("\(prefix)opens \(Self.nyDayTime.string(from: s.changeAt))", nil) }
-            return ("\(prefix)opens \(Self.nyTime.string(from: s.changeAt))", Countdown.short(remaining))
+            if remaining >= 86_400 { return (.closed, "\(prefix)opens \(Self.nyDayTime.string(from: s.changeAt))", nil) }
+            return (.closed, "\(prefix)opens \(Self.nyTime.string(from: s.changeAt))", Countdown.short(remaining))
         }
     }
 
@@ -121,8 +133,14 @@ public struct WorldMarket: Sendable, Identifiable {
     // MARK: Holidays
 
     public func holidayName(_ day: Day) -> String? {
-        holidays(year: day.year).first { $0.day == day }?.name
+        (exchange == .london ? Self.londonTables : Self.tokyoTables).value(for: day.year) { y in
+            Dictionary(holidays(year: y).map { ($0.day, $0.name) }, uniquingKeysWith: { a, _ in a })
+        }[day]
     }
+
+    /// Built once per year: each chip looks up a fortnight of days every time it updates.
+    private static let londonTables = YearCache<[Day: String]>()
+    private static let tokyoTables = YearCache<[Day: String]>()
 
     public func holidays(year y: Int) -> [NYSECalendar.Holiday] {
         exchange == .london ? Self.londonHolidays(y) : Self.tokyoHolidays(y)

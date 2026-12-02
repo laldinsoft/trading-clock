@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import TradingClockCore
@@ -24,12 +25,27 @@ final class ClockModel {
     private(set) var worldChips: [WorldChip] = []
 
     /// Simulation: added to the real time so transitions can be previewed.
-    var offset: TimeInterval = 0 { didSet { lastTick = nil; tick() } }
+    var offset: TimeInterval = 0 {
+        didSet {
+            if offset == 0 { simulationEndsAt = nil }
+            cursor.reset(); lastChipMinute = nil; tick()
+        }
+    }
     var isSimulating: Bool { offset != 0 }
+    /// Real time at which a one-off simulation goes back to real time by itself.
+    private(set) var simulationEndsAt: Date?
+    /// Whole seconds until the simulation ends by itself, for the badge.
+    private(set) var simulationSecondsLeft: Int?
     /// Snapshots for documentation are simulated but should not carry the badge.
     var hidesSimulationBadge = false
 
-    var calendar = NYSECalendar(overrides: CalendarOverridesFile.load())
+    var calendar = NYSECalendar()
+    /// What the overrides file loaded, or why it didn't, for Settings.
+    private(set) var overridesStatus = ""
+    /// Keeps macOS from napping the app, so the one-second tick (and the bells) stay on time
+    /// while the clock is hidden or covered.
+    private var activity: NSObjectProtocol?
+    private var lastChipMinute: Int?
     let sync = CalendarSync()
     let worldSync = WorldHolidaySync()
     /// London and Tokyo with their manual and online overrides applied.
@@ -37,7 +53,9 @@ final class ClockModel {
     let settings: AppSettings
     let sounds: SoundPlayer
     private var timer: DispatchSourceTimer?
-    private var lastTick: Date?
+    /// The last tick, for ringing each bell once; reset across sleep and simulation jumps.
+    private(set) var cursor = FiringCursor()
+    private var sleepObservers: [NSObjectProtocol] = []
 
     private let nyFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -68,15 +86,37 @@ final class ClockModel {
 
     /// Manual overrides file plus whatever the online checks last returned.
     func reloadCalendar() {
-        calendar = NYSECalendar(overrides: CalendarOverridesFile.load().merged(with: sync.remote))
-        let manual = CalendarOverridesFile.loadWorld()
+        let file = CalendarOverridesFile.load()
+        overridesStatus = file.status
+        calendar = NYSECalendar(overrides: file.contents.nyse.merged(with: sync.remote))
+        let manual = file.contents.world
         worldMarkets = WorldMarket.Exchange.allCases.map { e in
             WorldMarket(e, overrides: (manual[e] ?? .init()).layered(over: worldSync.remote[e] ?? .init()))
         }
+        lastChipMinute = nil
         tick()
     }
 
+    /// Recomputes the chips now, after a market is switched on or off in Settings.
+    func refreshChips() { lastChipMinute = nil; tick() }
+
+    /// The Mac is about to sleep: nothing rings until it has woken and ticked once.
+    func systemWillSleep() { cursor.suspend() }
+    /// The Mac woke: bells that fell while it slept stay silent (as in 0.3.0).
+    func systemDidWake() { cursor.resume() }
+
     func start() {
+        activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep],
+                                                         reason: "Rings the market bells on time")
+        let ws = NSWorkspace.shared.notificationCenter
+        sleepObservers = [
+            ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.systemWillSleep() }
+            },
+            ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.systemDidWake() }
+            },
+        ]
         let t = DispatchSource.makeTimerSource(queue: .main)
         // Fire just after each whole second so the displayed second is always fresh.
         let next = ceil(Date().timeIntervalSince1970) + 0.02
@@ -88,15 +128,23 @@ final class ClockModel {
         worldSync.start()
     }
 
-    func stop() { timer?.cancel(); timer = nil }
+    func stop() {
+        timer?.cancel(); timer = nil
+        if let activity { ProcessInfo.processInfo.endActivity(activity) }
+        activity = nil
+    }
 
     /// Jump the simulated clock to `seconds` before `kind` on the next day it happens.
-    func simulate(_ kind: EventKind, secondsBefore seconds: TimeInterval = 10) {
+    /// Unless `staysSimulated`, it returns to real time by itself shortly after the event,
+    /// so one menu click can't leave the clock wrong and the real bells silent.
+    func simulate(_ kind: EventKind, secondsBefore seconds: TimeInterval = 10, staysSimulated: Bool = false) {
         let real = Date()
         var day = Day(real)
         for _ in 0..<30 {
             if let e = calendar.events(on: day).first(where: { $0.kind == kind && $0.time > real }) {
                 offset = e.time.addingTimeInterval(-seconds).timeIntervalSince(real)
+                simulationEndsAt = staysSimulated ? nil : real.addingTimeInterval(seconds + ClockLogic.simulationLinger)
+                tick()
                 return
             }
             day = day.adding(days: 1)
@@ -119,7 +167,7 @@ final class ClockModel {
         tourTask = Task { [weak self] in
             for (kind, lead) in steps {
                 guard let self, !Task.isCancelled else { return }
-                self.simulate(kind, secondsBefore: lead)
+                self.simulate(kind, secondsBefore: lead, staysSimulated: true)
                 try? await Task.sleep(for: .seconds(lead + 7))
             }
             guard let self, !Task.isCancelled else { return }
@@ -129,10 +177,15 @@ final class ClockModel {
     }
 
     private func tick() {
-        let previous = lastTick
-        let now = Date().addingTimeInterval(offset)
+        let real = Date()
+        if let end = simulationEndsAt {
+            if real >= end, tourTask == nil { stopSimulating(); return }
+            simulationSecondsLeft = max(0, Int(end.timeIntervalSince(real).rounded(.up)))
+        } else {
+            simulationSecondsLeft = nil
+        }
+        let now = real.addingTimeInterval(offset)
         self.now = now
-        lastTick = now
 
         timeText = settings.showSeconds ? nyFormatter.string(from: now) : nyShortFormatter.string(from: now)
         localFormatter.timeZone = .current
@@ -145,32 +198,24 @@ final class ClockModel {
         range = session.flatMap { RangeProgress(open: $0.open, now: now) }
         nextBoundary = calendar.nextBoundary(after: now)
         countdownLine = nextBoundary.map { Countdown.line(to: $0, from: now) } ?? ""
-        statusLine = Self.status(phase: phase, session: session, day: day, holiday: holidayName)
-        worldChips = worldMarkets.filter(settings.shows).map { WorldChip(market: $0, now: now) }
-
-        guard let previous else { return }
-        // Only announce what fell inside a normal tick. After sleep or a simulation
-        // jump the gap is large, and stale bells would be worse than none.
-        guard now.timeIntervalSince(previous) < 5 else { return }
-        let fired = calendar.events(after: previous, through: now)
-        for event in fired { fire(event.kind) }
-        // Optional candle-close tick, skipped when a real event already sounded.
-        if fired.isEmpty, settings.candleTickMinutes > 0, phase == .regular, let s = session {
-            let step = Double(settings.candleTickMinutes) * 60
-            let before = previous.timeIntervalSince(s.open), after = now.timeIntervalSince(s.open)
-            if after > 0, floor(after / step) != floor(before / step) { sounds.candleTick() }
+        statusLine = ClockLogic.status(phase: phase, session: session, day: day, holiday: holidayName)
+        // The chips change on whole minutes (their times and minute countdowns), so they
+        // are rebuilt once a minute, and at once when the calendar or the settings change.
+        let minute = Int(floor(now.timeIntervalSince1970 / 60))
+        if minute != lastChipMinute {
+            lastChipMinute = minute
+            worldChips = worldMarkets.filter(settings.shows).map { WorldChip(market: $0, now: now) }
         }
-    }
 
-    static func status(phase: SessionPhase, session: SessionTimes?, day: Day, holiday: String?) -> String {
-        switch phase {
-        case .preMarket: return "Pre-market"
-        case .regular: return session?.isEarlyClose == true ? "Open · Early close 13:00" : "Open"
-        case .afterHours: return "After-hours"
-        case .closed:
-            if day.isWeekend { return "Closed · Weekend" }
-            if session == nil { return "Closed · \(holiday ?? "Market holiday")" }
-            return "Closed"
+        // Nothing rings for time asleep or skipped by a simulation jump (the cursor is
+        // reset then); a late tick while running still rings what it covered.
+        let calendar = self.calendar, candle = settings.candleTickMinutes
+        let fired = cursor.advance(to: now) { ClockLogic.firings(after: $0, through: $1, calendar: calendar, candleMinutes: candle) }
+        for firing in fired {
+            switch firing {
+            case .event(let kind): fire(kind)
+            case .candleTick: sounds.candleTick()
+            }
         }
     }
 
@@ -193,8 +238,7 @@ struct WorldChip: Equatable, Identifiable {
 
     init(market: WorldMarket, now: Date) {
         id = market.id
-        state = market.status(at: now).state
-        (label, countdown) = market.chip(at: now)
+        (state, label, countdown) = market.chipParts(at: now)
     }
 }
 
@@ -212,19 +256,16 @@ enum CalendarOverridesFile {
             .appendingPathComponent("TradingClock/calendar-overrides.json")
     }
 
-    static func load() -> NYSECalendar.Overrides {
-        guard let data = try? Data(contentsOf: url),
-              let o = try? JSONDecoder().decode(NYSECalendar.Overrides.self, from: data) else { return .init() }
-        return o
-    }
-
-    /// The optional `"london"` and `"tokyo"` objects in the same file, each with the
-    /// same three lists as NYSE. `earlyClose` means 12:30 in London, morning only in Tokyo.
-    static func loadWorld() -> [WorldMarket.Exchange: NYSECalendar.Overrides] {
-        struct World: Decodable { var london: NYSECalendar.Overrides?; var tokyo: NYSECalendar.Overrides? }
-        guard let data = try? Data(contentsOf: url), let w = try? JSONDecoder().decode(World.self, from: data) else { return [:] }
-        var out: [WorldMarket.Exchange: NYSECalendar.Overrides] = [:]
-        out[.london] = w.london; out[.tokyo] = w.tokyo
-        return out
+    /// The file's NYSE lists and the optional `"london"` and `"tokyo"` objects (where
+    /// `earlyClose` means 12:30 in London, morning only in Tokyo), and a line saying what
+    /// loaded or why nothing did. An unreadable file loads nothing, as before, but says so.
+    static func load() -> (contents: OverridesFile, status: String) {
+        guard FileManager.default.fileExists(atPath: url.path) else { return (OverridesFile(), "No overrides file") }
+        do {
+            let file = try OverridesFile.parse(try Data(contentsOf: url))
+            return (file, file.summary)
+        } catch {
+            return (OverridesFile(), "Not loaded: \(error.localizedDescription)")
+        }
     }
 }

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import TradingClockCore
@@ -31,12 +32,27 @@ final class WorldHolidaySync {
         apply()
     }
 
+    static let interval: TimeInterval = 24 * 3600
+    private var lastAttempt: Date?
+    private var wakeObserver: NSObjectProtocol?
+
+    /// Daily, counting time asleep: a short timer and the wake notification both ask
+    /// whether a check is due, which a 24-hour timer (paused while asleep) would not.
     func start() {
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 24 * 3600, repeats: true) { [weak self] _ in
-            Task { @MainActor in await self?.refresh() }
+        timer = Timer.scheduledTimer(withTimeInterval: 15 * 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.refreshIfDue() }
+        }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in await self?.refreshIfDue() }
         }
         Task { await refresh() }
+    }
+
+    func refreshIfDue() async {
+        guard enabled, Schedule.isDue(last: lastAttempt, now: Date(), interval: Self.interval) else { return }
+        await refresh()
     }
 
     /// Turning the check off drops the online days straight away; turning it on fetches.
@@ -48,6 +64,7 @@ final class WorldHolidaySync {
 
     func refresh() async {
         guard enabled else { status = "Off"; return }
+        lastAttempt = Date()
         status = "Checking…"
         async let uk = fetch(WorldHolidayFeed.ukURL) { try WorldHolidayFeed.parseUK($0) }
         async let japan = fetch(WorldHolidayFeed.japanURL) { try WorldHolidayFeed.parseJapan($0) }

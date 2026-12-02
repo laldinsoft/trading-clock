@@ -59,7 +59,8 @@ struct SettingsView: View {
             }
             Section("World markets") {
                 ForEach(WorldMarket.all) { market in
-                    Toggle(market.title, isOn: Binding(get: { settings.shows(market) }, set: { settings.setShows(market, $0) }))
+                    Toggle(market.title, isOn: Binding(get: { settings.shows(market) },
+                                                       set: { settings.setShows(market, $0); model.refreshChips() }))
                 }
                 Text("A small chip beside the session line says whether the market is open and when that changes, in New York time. Hidden during the opening range.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -89,13 +90,16 @@ struct SettingsView: View {
                             await model.sync.refresh()
                         }
                     }
+                if let error = settings.polygonKeyError {
+                    Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+                }
                 HStack {
                     Text(syncStatus).font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     Button("Check now") { Task { await model.sync.refresh() } }.controlSize(.small)
                         .disabled(settings.polygonAPIKey.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
-                Text("Polygon's free plan lists closures and early closes as the exchange announces them. The key is stored only on this Mac and checked at launch and every six hours.")
+                Text("Polygon's free plan lists closures and early closes as the exchange announces them. The key is kept in your Keychain on this Mac and checked at launch and every six hours. Clearing it drops the closures it found.")
                     .font(.caption).foregroundStyle(.secondary)
                 LabeledContent("Manual overrides") {
                     VStack(alignment: .trailing, spacing: 4) {
@@ -103,6 +107,10 @@ struct SettingsView: View {
                         Button("Reload") { model.reloadCalendar() }.controlSize(.small)
                     }
                 }
+                Text(model.overridesStatus)
+                    .font(.caption)
+                    .foregroundStyle(model.overridesStatus.hasPrefix("Not loaded") ? Color.red : Color.secondary)
+                    .textSelection(.enabled)
                 Text("A JSON file with \"closed\", \"earlyClose\" and \"open\" lists of ISO dates for NYSE, and the same lists inside \"london\" and \"tokyo\" objects.")
                     .font(.caption).foregroundStyle(.secondary)
             }
