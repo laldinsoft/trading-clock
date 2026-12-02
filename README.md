@@ -35,9 +35,11 @@ an eye on London and Tokyo beside the session line.
   pulled from Polygon.io with a free key, or added by hand.
 - **Stays out of the way.** Never takes focus from the chart, optional click-through,
   adjustable opacity, on every Space. No Dock icon; a menu bar clock holds the menu.
-- **Private.** No account, no telemetry. The only network calls are the optional
-  calendar checks: Polygon.io if you paste a key, and the official UK and Japanese
-  holiday lists if you turn that on.
+- **Private.** No account, no telemetry. The app goes online for three things only:
+  the update check, which asks this repository's GitHub releases at launch and once
+  a day and downloads a new version when there is one (turn it off in Settings ▸
+  Updates); and two optional calendar checks: Polygon.io if you paste a key, and the
+  official UK and Japanese holiday lists if you turn that on.
 
 ![London and Tokyo chips beside the session line in pre-market](docs/markets.png)
 

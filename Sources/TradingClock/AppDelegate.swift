@@ -6,7 +6,7 @@ import TradingClockCore
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let settings = AppSettings.shared
     private lazy var model = ClockModel(settings: settings)
-    private lazy var updater = Updater(settings: settings, model: model)
+    private lazy var updater = Updater.live(settings: settings, model: model)
     private var panel: ClockPanel!
     private var statusItem: NSStatusItem!
     private var settingsWindow: NSWindow?
@@ -166,9 +166,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         clickThroughItem.state = settings.clickThrough ? .on : .off
         loginItem.state = LoginItemManager.isEnabled ? .on : .off
         realTimeItem.isEnabled = model.isSimulating
-        if let pending = updater.pending {
-            installUpdateItem.title = "Install \(pending.version) and Relaunch"
+        if let version = updater.staged?.version ?? updater.pending?.version {
+            installUpdateItem.title = "Install \(version) and Relaunch"
             installUpdateItem.isHidden = false
+            installUpdateItem.isEnabled = !updater.busy
         } else {
             installUpdateItem.isHidden = true
         }
@@ -198,7 +199,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc private func quit() { NSApp.terminate(nil) }
     @objc private func checkForUpdates() { Task { await updater.check(userInitiated: true) } }
-    @objc private func installUpdate() { updater.installPending() }
+    @objc private func installUpdate() { Task { await updater.installPending() } }
+
+    /// A downloaded update that never went in is not kept between launches.
+    func applicationWillTerminate(_ notification: Notification) { updater.discardStaged() }
 
     @objc private func openSettings() {
         if settingsWindow == nil {

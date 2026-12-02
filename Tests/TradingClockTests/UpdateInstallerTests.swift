@@ -7,6 +7,16 @@ import XCTest
 /// notarized release image, which isn't in the repository: put `TradingClock.dmg`
 /// and `TradingClock.dmg.sha256` from any published release in `tmp/update-fixture/`
 /// at the package root to run them. Without it they are skipped.
+extension UpdateInstaller {
+    /// Prepare, then commit straight away, as a manual install does.
+    func install(_ release: ReleaseInfo, over installed: URL, current: AppVersion?) async throws -> AppVersion {
+        let s = try await prepare(release, over: installed, current: current)
+        do { try commit(s) } catch { UpdateInstaller.discard(s, committed: false); throw error }
+        UpdateInstaller.discard(s, committed: true)
+        return s.version
+    }
+}
+
 final class UpdateInstallerTests: XCTestCase {
     private var dir: URL!
     private let fm = FileManager.default
@@ -108,19 +118,133 @@ final class UpdateInstallerTests: XCTestCase {
 
     // MARK: Swap
 
-    func testSwapExchangesTheTwoCopies() throws {
-        let installed = try makeApp(in: "installed", version: "0.3.0")
-        let staged = try makeApp(in: "staged", version: "0.4.0")
-        try UpdateInstaller.swap(installed: installed, with: staged)
-        XCTAssertEqual(version(of: installed), "0.4.0")
-        XCTAssertEqual(version(of: staged), "0.3.0", "the old copy is kept until the caller removes it")
+    /// An installer that accepts the ad-hoc test bundles, so commit's own re-check passes.
+    private var lenient: UpdateInstaller {
+        var i = UpdateInstaller()
+        i.appRequirement = "identifier \"\(UpdateInstaller.bundleID)\""
+        i.runsGatekeeper = false
+        return i
     }
 
-    func testSwapFailureLeavesTheInstalledCopy() throws {
+    private func stage(_ newVersion: String, over installed: URL) throws -> UpdateInstaller.Staged {
+        let app = try makeApp(in: "staging", version: newVersion)
+        return UpdateInstaller.Staged(version: AppVersion(newVersion)!, app: app, folder: app.deletingLastPathComponent(),
+                                      installed: installed, current: AppVersion(version(of: installed) ?? ""))
+    }
+
+    func testCommitExchangesTheTwoCopiesThenDiscardsTheOld() throws {
         let installed = try makeApp(in: "installed", version: "0.3.0")
-        let missing = dir.appendingPathComponent("nowhere/Trading Clock.app")
-        XCTAssertThrowsError(try UpdateInstaller.swap(installed: installed, with: missing))
+        let s = try stage("0.4.0", over: installed)
+        try lenient.commit(s)
+        XCTAssertEqual(version(of: installed), "0.4.0")
+        XCTAssertEqual(version(of: s.app), "0.3.0", "the old copy sits in staging until the new one is confirmed")
+        UpdateInstaller.discard(s, committed: true)
+        XCTAssertFalse(fm.fileExists(atPath: s.folder.path))
+        XCTAssertEqual(version(of: installed), "0.4.0")
+    }
+
+    /// QA: the two-rename fallback could lose the installed app and delete the only old
+    /// copy. It's gone: without an atomic exchange, nothing moves.
+    func testAVolumeWithoutAtomicSwapIsRefusedAndNothingMoves() throws {
+        for code in [ENOTSUP, EINVAL] {
+            let installed = try makeApp(in: "installed-\(code)", version: "0.3.0")
+            let s = try stage("0.4.0", over: installed)
+            var i = lenient
+            i.exchange = { _, _ in code }
+            XCTAssertThrowsError(try i.commit(s)) {
+                XCTAssertEqual($0 as? UpdateInstaller.Failure, .swapUnsupported(installed.deletingLastPathComponent().path))
+            }
+            XCTAssertEqual(version(of: installed), "0.3.0")
+            XCTAssertEqual(version(of: s.app), "0.4.0")
+            UpdateInstaller.discard(s, committed: false)
+            XCTAssertEqual(version(of: installed), "0.3.0", "discarding staging never touches the installed app")
+            XCTAssertFalse(fm.fileExists(atPath: s.folder.path))
+        }
+    }
+
+    func testAFailedSwapLeavesTheInstalledCopy() throws {
+        let installed = try makeApp(in: "installed", version: "0.3.0")
+        let s = try stage("0.4.0", over: installed)
+        var i = lenient
+        i.exchange = { _, _ in EACCES }
+        XCTAssertThrowsError(try i.commit(s)) {
+            guard case .replaceFailed = $0 as? UpdateInstaller.Failure else { return XCTFail("\($0)") }
+        }
         XCTAssertEqual(version(of: installed), "0.3.0")
+    }
+
+    func testOldCopyIsKeptWhenTheNewOneIsntConfirmedInPlace() throws {
+        let installed = try makeApp(in: "installed", version: "0.3.0")
+        let s = try stage("0.4.0", over: installed)
+        var i = lenient
+        i.exchange = { _, _ in 0 }  // "succeeds" without moving anything
+        try i.commit(s)
+        UpdateInstaller.discard(s, committed: true)
+        XCTAssertTrue(fm.fileExists(atPath: s.app.path), "staging kept: the installed app isn't the new version")
+    }
+
+    func testCommitChecksTheStagedAppAgain() throws {
+        let installed = try makeApp(in: "installed", version: "0.3.0")
+        let s = try stage("0.4.0", over: installed)
+        // Changed after it was verified: the plist now says another version.
+        let plist = s.app.appendingPathComponent("Contents/Info.plist")
+        let d = NSMutableDictionary(contentsOf: plist)!
+        d["CFBundleShortVersionString"] = "0.4.1"
+        d.write(to: plist, atomically: true)
+        XCTAssertThrowsError(try lenient.commit(s))
+        XCTAssertEqual(version(of: installed), "0.3.0")
+    }
+
+    // MARK: Size caps
+
+    private func localRelease(image: URL, checksum: URL) throws -> ReleaseInfo {
+        let json = """
+        {"tag_name": "v9.0.0", "assets": [{"name": "TradingClock.dmg", "browser_download_url": "\(image.absoluteString)"},
+         {"name": "TradingClock.dmg.sha256", "browser_download_url": "\(checksum.absoluteString)"}]}
+        """
+        return try UpdateFeed.parse(Data(json.utf8), allowFileAssets: true)
+    }
+
+    func testAnOversizedFeedIsCutOff() throws {
+        let feed = dir.appendingPathComponent("latest.json")
+        try Data(repeating: 0x20, count: UpdateLimits.feedBytes + 1).write(to: feed)
+        XCTAssertThrowsError(try awaitResult { try await UpdateInstaller().fetchRelease(from: feed) }) {
+            XCTAssertEqual($0 as? UpdateInstaller.Failure, .tooLarge("latest.json"))
+        }
+    }
+
+    func testAnOversizedChecksumOrImageIsCutOffAndRemoved() throws {
+        let small = dir.appendingPathComponent("small.dmg")
+        try Data("x".utf8).write(to: small)
+        let bigSum = dir.appendingPathComponent("big.sha256")
+        try Data(repeating: 0x61, count: UpdateLimits.checksumBytes + 1).write(to: bigSum)
+        let out = dir.appendingPathComponent("out", isDirectory: true)
+        try fm.createDirectory(at: out, withIntermediateDirectories: true)
+        let r1 = try localRelease(image: small, checksum: bigSum)
+        XCTAssertThrowsError(try awaitResult { try await UpdateInstaller().download(r1, into: out) }) {
+            XCTAssertEqual($0 as? UpdateInstaller.Failure, .tooLarge("big.sha256"))
+        }
+
+        // An image one byte over the cap, whatever the feed declares.
+        let big = dir.appendingPathComponent("big.dmg")
+        fm.createFile(atPath: big.path, contents: nil)
+        let h = try FileHandle(forWritingTo: big)
+        try h.truncate(atOffset: UInt64(UpdateLimits.diskImageBytes + 1)); try h.close()
+        let sum = dir.appendingPathComponent("ok.sha256")
+        try Data((String(repeating: "0", count: 64) + "  TradingClock.dmg\n").utf8).write(to: sum)
+        let r2 = try localRelease(image: big, checksum: sum)
+        XCTAssertThrowsError(try awaitResult { try await UpdateInstaller().download(r2, into: out) }) {
+            XCTAssertEqual($0 as? UpdateInstaller.Failure, .tooLarge("big.dmg"))
+        }
+        XCTAssertFalse(fm.fileExists(atPath: out.appendingPathComponent(ReleaseInfo.diskImageName).path), "partial image removed")
+    }
+
+    func testOnlyHTTPSAndAllowedFileAddresses() {
+        XCTAssertTrue(UpdateInstaller.allowed(URL(string: "https://github.com/x")!, files: false))
+        XCTAssertFalse(UpdateInstaller.allowed(URL(string: "http://github.com/x")!, files: true))
+        XCTAssertFalse(UpdateInstaller.allowed(URL(string: "file:///tmp/x")!, files: false))
+        XCTAssertTrue(UpdateInstaller.allowed(URL(string: "file:///tmp/x")!, files: true))
+        XCTAssertFalse(UpdateInstaller.allowed(URL(string: "https:///nohost")!, files: false))
     }
 
     // MARK: Relaunch
