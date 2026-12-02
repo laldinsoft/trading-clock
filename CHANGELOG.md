@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 — 2026-12-02
 
 **Coming from 0.3.0 or earlier?** Those versions have no updater, so download this one by hand, once:
 [Download Trading Clock for Mac](https://github.com/laldinsoft/trading-clock/releases/latest/download/TradingClock.dmg),
