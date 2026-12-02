@@ -1,5 +1,7 @@
 # Build output
 .build/
+# Local worktrees
+/tmp/
 .swiftpm/
 dist/
 *.xcodeproj

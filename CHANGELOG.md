@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- The clock reopens at the size and place you left it. Before, only the place
+  came back and the size went back to the default. Your last size and place
+  from 0.3.0 carry over. If that place is no longer on a screen (a display
+  unplugged, a lower resolution), the clock moves wholly onto the nearest
+  screen, shrinking only if it must, and goes back once the display returns.
+- Resize arrows now show on every side and corner while another app, such as
+  your chart, is in front. Before, they showed only while Trading Clock itself
+  was active. Corners are easier to grab: each reaches 24 points along both
+  sides. At the minimum size the arrow points outward only.
+
 ## 0.3.0 — 2026-10-08
 
 - London and Tokyo chips beside the session line: open, lunch or closed, and
