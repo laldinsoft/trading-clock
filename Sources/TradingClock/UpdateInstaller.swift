@@ -103,9 +103,6 @@ struct UpdateInstaller: Sendable {
         return false
         #endif
     }()
-    /// Told the staging folder's path when one is made (and nil when it is removed), so
-    /// a folder left by a crash can be swept at the next launch.
-    var recordStaging: (@Sendable (URL?) -> Void)?
     /// The atomic exchange; swapped out in tests to stand for a volume without it.
     /// Returns 0 or an errno.
     var exchange: @Sendable (String, String) -> Int32 = { a, b in
@@ -213,16 +210,12 @@ struct UpdateInstaller: Sendable {
         } catch {
             throw Failure.notWritable(installed.deletingLastPathComponent().path)
         }
-        // Noted before anything goes in, so a crash part-way leaves a folder the next
-        // launch knows is ours.
-        recordStaging?(folder)
         do {
             let app = try extractApp(from: dmg, into: folder)
             try verify(app: app, announced: release.version, current: current)
             return Staged(version: release.version, app: app, folder: folder, installed: installed, current: current)
         } catch {
             try? fm.removeItem(at: folder)
-            recordStaging?(nil)
             throw error
         }
     }
@@ -266,29 +259,13 @@ struct UpdateInstaller: Sendable {
     }
 
     /// The prefix of the download folders `prepare` makes in the temporary directory.
+    ///
+    /// There is deliberately no sweep of leftovers at launch. A crash or forced quit during
+    /// an update can leave a download folder (here) or a staging folder (the system's
+    /// item-replacement directory); both are in the user's temporary folders, which macOS
+    /// clears on its own. A launch-time sweep was tried and removed (QA round 3, P1): a
+    /// stored path or a name prefix is never enough proof that a folder is safe to delete.
     static let workPrefix = "TradingClockUpdate-"
-
-    /// At launch: removes what an earlier run left after a crash or a forced quit. Only
-    /// folders this app made: download folders by their prefix, and the one staging
-    /// folder it recorded, never the installed app or anything holding it.
-    static func sweepLeftovers(recordedStaging: String?, installed: URL, temporary: URL = FileManager.default.temporaryDirectory) -> [URL] {
-        let fm = FileManager.default
-        var removed: [URL] = []
-        if let names = try? fm.contentsOfDirectory(atPath: temporary.path) {
-            for name in names where name.hasPrefix(workPrefix) {
-                let u = temporary.appendingPathComponent(name)
-                if (try? fm.removeItem(at: u)) != nil { removed.append(u) }
-            }
-        }
-        if let path = recordedStaging, !path.isEmpty {
-            let folder = URL(fileURLWithPath: path).standardizedFileURL
-            let app = installed.standardizedFileURL.path
-            let safe = folder.path != "/" && folder.path != app && !app.hasPrefix(folder.path + "/")
-                && folder.pathComponents.count > 3
-            if safe, fm.fileExists(atPath: folder.path), (try? fm.removeItem(at: folder)) != nil { removed.append(folder) }
-        }
-        return removed
-    }
 
     // MARK: Transfers
 
