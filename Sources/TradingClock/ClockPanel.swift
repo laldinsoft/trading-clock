@@ -13,8 +13,10 @@ final class ClockPanel: NSPanel {
     static let defaultSize = CGSize(width: 420, height: 150)
     static let minimumSize = CGSize(width: 160, height: 44)
     static let frameKey = "clockFrame"
-    /// Written by AppKit's frame autosave in 0.3.0 and earlier; read once to carry the
-    /// last position and size over.
+    /// Written by AppKit's frame autosave in 0.3.0 and earlier. Never written now: it is
+    /// read as a fallback whenever `clockFrame` is missing or unreadable, which in practice
+    /// means until the user first moves or resizes the clock. That carries 0.3.0's last
+    /// position and size over without copying anything at launch.
     static let legacyFrameKey = "NSWindow Frame ClockPanel"
 
     private let defaults: UserDefaults
