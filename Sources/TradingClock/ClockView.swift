@@ -103,14 +103,16 @@ struct ClockView: View {
 
     @ViewBuilder
     private func sessionText(_ layout: Layout) -> some View {
-        if settings.showCountdown {
-            Text(model.countdownLine)
+        // The two existing styles: countdowns (heads-up, candle, alerts) as the countdown
+        // line always looked, the session name in the session colour.
+        if model.line.kind == .countdown {
+            Text(model.line.text)
                 .foregroundStyle(Theme.secondary)
                 .font(.system(size: layout.info * 0.62, weight: .medium).monospacedDigit())
                 .lineLimit(1)
                 .minimumScaleFactor(0.4)
         } else {
-            Text(model.statusLine)
+            Text(model.line.text)
                 .foregroundStyle(Theme.digits(for: model.phase).opacity(0.55))
                 .font(.system(size: layout.info * 0.58, weight: .semibold))
                 .tracking(layout.info * 0.04)

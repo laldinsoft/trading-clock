@@ -23,8 +23,17 @@ an eye on London and Tokyo beside the session line.
   and 30 minutes, each stage its own colour, with a countdown to the next one. A
   soft tick and a short phrase mark each stage ("Fifteen minute range set").
 - **Session line** the rest of the day: "Pre-market", "Open", "After-hours", "Closed",
-  with a note when the day is unusual: "Closed · Thanksgiving Day", "Open · Early
-  close 13:00". A countdown to the next boundary can replace it in Settings.
+  with a note when the day is unusual, said ahead of time: "Pre-market · Early close
+  13:00" from 04:00, and the evening before, "Closed · Tomorrow Thanksgiving Day". A
+  countdown to the next boundary can replace it in Settings.
+- **Candle countdown.** In regular hours, once the opening range is done, the line
+  counts to the next candle close: "5m closes in 2:13". Choose 1, 3, 5, 15, 30 or 60
+  minutes, with an optional soft tick at each close.
+- **Heads-up.** Optionally 1, 5 or 10 minutes before the open, the close and the
+  after-hours close: a soft double tick and "Open in 4:59" on the line.
+- **Your own alerts.** A New York time and a label, on chosen weekdays or one date,
+  with a chime and/or the label spoken. The line counts down from five minutes
+  before ("CPI in 3:00").
 - **London and Tokyo at a glance.** Two small chips beside the session line say
   whether each market is open and when that changes, in New York time:
   "LDN closes 11:30 · 3h 15m", "TYO lunch 22:30". Exchange hours, holidays, Tokyo's

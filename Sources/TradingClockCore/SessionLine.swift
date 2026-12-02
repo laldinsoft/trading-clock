@@ -1,0 +1,239 @@
+import Foundation
+
+// MARK: Your own alerts
+
+/// One of the user's alerts: a New York time with a label, on chosen weekdays or on
+/// one date, with a chime and/or the label spoken.
+public struct CustomAlert: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public var id: UUID
+    public var enabled: Bool
+    /// New York time.
+    public var hour: Int
+    public var minute: Int
+    public var label: String
+    /// 1 = Sunday … 7 = Saturday. Used when `date` is nil.
+    public var weekdays: Set<Int>
+    /// A single day instead of repeating.
+    public var date: Day?
+    public var chime: Bool
+    public var speak: Bool
+    /// Repeating alerts only: stay quiet on weekdays the NYSE is closed.
+    public var skipHolidays: Bool
+
+    public init(id: UUID = UUID(), enabled: Bool = true, hour: Int, minute: Int, label: String,
+                weekdays: Set<Int> = [2, 3, 4, 5, 6], date: Day? = nil, chime: Bool = true, speak: Bool = false,
+                skipHolidays: Bool = true) {
+        self.id = id; self.enabled = enabled; self.hour = hour; self.minute = minute; self.label = label
+        self.weekdays = weekdays; self.date = date; self.chime = chime; self.speak = speak; self.skipHolidays = skipHolidays
+    }
+
+    /// What the line and the voice say: the label, or the time when there is none.
+    public var title: String {
+        let t = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? String(format: "Alert %02d:%02d", hour, minute) : t
+    }
+
+    public func occurs(on day: Day, calendar: NYSECalendar) -> Bool {
+        guard enabled else { return false }
+        if let date { return day == date }
+        guard weekdays.contains(day.weekday) else { return false }
+        if skipHolidays, !day.isWeekend, !calendar.isTradingDay(day) { return false }
+        return true
+    }
+
+    public func time(on day: Day) -> Date { day.at(hour: hour, minute: minute) }
+
+    /// Its times in `(from, to]`.
+    public func times(after from: Date, through to: Date, calendar: NYSECalendar) -> [Date] {
+        guard to > from else { return [] }
+        var day = Day(from), out: [Date] = []
+        let last = Day(to)
+        while day <= last {
+            let t = time(on: day)
+            if t > from, t <= to, occurs(on: day, calendar: calendar) { out.append(t) }
+            day = day.adding(days: 1)
+        }
+        return out
+    }
+
+    /// The next time at or after `date`, within a fortnight.
+    public func next(atOrAfter date: Date, calendar: NYSECalendar) -> Date? {
+        var day = Day(date)
+        for _ in 0..<15 {
+            let t = time(on: day)
+            if t >= date, occurs(on: day, calendar: calendar) { return t }
+            day = day.adding(days: 1)
+        }
+        return nil
+    }
+}
+
+extension Day: Codable {
+    public init(from decoder: Decoder) throws {
+        let s = try decoder.singleValueContainer().decode(String.self)
+        guard let d = Day(iso: s) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Not a date: \(s)"))
+        }
+        self = d
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(description)
+    }
+}
+
+// MARK: Options
+
+/// The settings the firing and the session line depend on.
+public struct LineOptions: Equatable, Sendable {
+    /// 0 = off; otherwise minutes before the open, the close and the after-hours close.
+    public var headsUpMinutes: Int
+    /// The candle timeframe, in minutes.
+    public var candleMinutes: Int
+    public var candleTick: Bool
+    /// In regular hours, once the opening range is done, the line counts to the next candle close.
+    public var candleCountdown: Bool
+    /// The base line counts to the next boundary instead of naming the session.
+    public var showCountdown: Bool
+    public var alerts: [CustomAlert]
+
+    public init(headsUpMinutes: Int = 0, candleMinutes: Int = 5, candleTick: Bool = false, candleCountdown: Bool = false,
+                showCountdown: Bool = false, alerts: [CustomAlert] = []) {
+        self.headsUpMinutes = headsUpMinutes; self.candleMinutes = candleMinutes; self.candleTick = candleTick
+        self.candleCountdown = candleCountdown; self.showCountdown = showCountdown; self.alerts = alerts
+    }
+}
+
+public enum HeadsUp {
+    /// The bells a heads-up comes before.
+    public static let kinds: [EventKind] = [.open, .close, .afterHoursClose]
+    public static let choices = [0, 1, 5, 10]
+}
+
+public enum Candle {
+    public static let choices = [1, 3, 5, 15, 30, 60]
+
+    /// "5m", "1h".
+    public static func label(_ minutes: Int) -> String { minutes % 60 == 0 ? "\(minutes / 60)h" : "\(minutes)m" }
+
+    /// The next candle close strictly after `now` in regular hours; the last candle of
+    /// the day ends at the close.
+    public static func nextClose(after now: Date, session s: SessionTimes, minutes: Int) -> Date? {
+        guard minutes > 0, now >= s.open, now < s.close else { return nil }
+        let step = Double(minutes) * 60
+        let k = floor(now.timeIntervalSince(s.open) / step) + 1
+        return min(s.open.addingTimeInterval(k * step), s.close)
+    }
+}
+
+// MARK: The session line
+
+/// What the line under the clock says, and in which style.
+public struct SessionLine: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        /// The session's name, in the session colour: "Pre-market · Early close 13:00".
+        case status
+        /// A countdown, in the secondary colour: "Open in 12:34", "5m closes in 2:13", "CPI in 4:12".
+        case countdown
+    }
+    public let text: String
+    public let kind: Kind
+    public init(_ text: String, _ kind: Kind) { self.text = text; self.kind = kind }
+}
+
+extension ClockLogic {
+    /// An alert shows on the line this long before its time…
+    public static let alertLead: TimeInterval = 5 * 60
+    /// …and as "<label> now" for this long after.
+    public static let alertAfter: TimeInterval = 60
+
+    /// The line when the opening-range bar isn't showing. First match wins:
+    /// 1. one of your alerts, from five minutes before to a minute after;
+    /// 2. a heads-up countdown to the open, the close or the after-hours close;
+    /// 3. the candle countdown, in regular hours;
+    /// 4. the session name (or the boundary countdown), with an early close or
+    ///    tomorrow's holiday added.
+    public static func sessionLine(at now: Date, calendar: NYSECalendar, options: LineOptions) -> SessionLine {
+        // 1. Alerts: the nearest one in the window.
+        let upcoming = options.alerts.compactMap { a -> (CustomAlert, Date)? in
+            guard let t = a.next(atOrAfter: now.addingTimeInterval(-alertAfter), calendar: calendar),
+                  t.timeIntervalSince(now) <= alertLead else { return nil }
+            return (a, t)
+        }.min { abs($0.1.timeIntervalSince(now)) < abs($1.1.timeIntervalSince(now)) }
+        if let (a, t) = upcoming {
+            let left = t.timeIntervalSince(now)
+            return SessionLine(left > 0 ? "\(a.title) in \(Countdown.format(left))" : "\(a.title) now", .countdown)
+        }
+
+        let day = Day(now)
+        let session = calendar.session(on: day)
+        let phase = session?.phase(at: now) ?? .closed
+
+        // 2. Heads-up.
+        if options.headsUpMinutes > 0,
+           let next = calendar.events(after: now, through: now.addingTimeInterval(Double(options.headsUpMinutes) * 60), stages: [])
+            .first(where: { HeadsUp.kinds.contains($0.kind) }) {
+            return SessionLine(Countdown.line(to: next, from: now), .countdown)
+        }
+
+        let notice = dayNotice(at: now, calendar: calendar)
+
+        // 3. Candle countdown, once the opening range is over.
+        if options.candleCountdown, options.candleMinutes > 0, phase == .regular, let s = session,
+           RangeProgress(open: s.open, now: now) == nil,
+           let close = Candle.nextClose(after: now, session: s, minutes: options.candleMinutes) {
+            var text = "\(Candle.label(options.candleMinutes)) closes in \(Countdown.format(close.timeIntervalSince(now)))"
+            if let notice { text += " · \(notice)" }
+            return SessionLine(text, .countdown)
+        }
+
+        // 4. The session.
+        if options.showCountdown, let b = calendar.nextBoundary(after: now) {
+            var text = Countdown.line(to: b, from: now)
+            if let notice, phase != .regular { text += " · \(notice)" }
+            return SessionLine(text, .countdown)
+        }
+        let holiday = session == nil && !day.isWeekend ? calendar.holidayName(day) : nil
+        var base = status(phase: phase, session: session, day: day, holiday: holiday)
+        if let notice {
+            switch phase {
+            case .preMarket: base = "Pre-market · \(notice)"
+            case .closed: base = "Closed · \(notice)"
+            default: break  // "Open · Early close 13:00" already says it; after-hours has nothing ahead today.
+            }
+        }
+        return SessionLine(base, .status)
+    }
+
+    /// An unusual day ahead, or nil:
+    /// - "Early close 13:00" in pre-market and regular hours of an early-close day;
+    /// - "Early close 13:00 today" overnight before one;
+    /// - from 16:00 on a closed evening (after the after-hours close, or on a weekend or
+    ///   holiday), tomorrow's: "Tomorrow early close 13:00", "Tomorrow Thanksgiving Day".
+    public static func dayNotice(at now: Date, calendar: NYSECalendar) -> String? {
+        let day = Day(now)
+        let session = calendar.session(on: day)
+        let phase = session?.phase(at: now) ?? .closed
+        if let s = session, s.isEarlyClose {
+            let close = closeText(s)
+            switch phase {
+            case .preMarket, .regular: return "Early close \(close)"
+            case .closed where now < s.preMarketOpen: return "Early close \(close) today"
+            default: break
+            }
+        }
+        guard phase == .closed, NewYork.calendar.component(.hour, from: now) >= 16 else { return nil }
+        let tomorrow = day.adding(days: 1)
+        if let t = calendar.session(on: tomorrow), t.isEarlyClose { return "Tomorrow early close \(closeText(t))" }
+        if !tomorrow.isWeekend, !calendar.isTradingDay(tomorrow) {
+            return "Tomorrow \(calendar.holidayName(tomorrow) ?? "market closed")"
+        }
+        return nil
+    }
+
+    private static func closeText(_ s: SessionTimes) -> String {
+        let c = NewYork.calendar.dateComponents([.hour, .minute], from: s.close)
+        return String(format: "%02d:%02d", c.hour ?? 13, c.minute ?? 0)
+    }
+}

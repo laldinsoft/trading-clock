@@ -43,6 +43,24 @@
   address. Clearing the key now also drops the closures it had found.
 - The Polygon.io and holiday-list checks count time the Mac was asleep, and
   check on wake when one is due, so "every six hours" and "daily" hold.
+- **Heads-up before the bells.** Settings ▸ Sound ▸ Heads-up: off, or 1, 5 or
+  10 minutes before the open, the close and the after-hours close. A soft double
+  tick, and the session line counts down ("Open in 4:59"). Off by default.
+- **Your own alerts.** Settings ▸ Your alerts: up to 20, each a New York time
+  and a label, on chosen weekdays (skipping market holidays unless you untick
+  that) or on one date, with the pre-market bell and/or the label spoken by the
+  Mac's voice. The session line counts down from five minutes before ("CPI in
+  3:00") and shows "CPI now" for a minute.
+- **Candle countdown and more timeframes.** Settings ▸ Candles: 1, 3, 5, 15, 30
+  or 60 minutes (before, only 5 and 15), a tick at each close, and the time to
+  the next close on the session line once the opening range is done ("5m closes
+  in 2:13"). The countdown is on by default; your 0.3.0 tick setting carries
+  over.
+- **Unusual days ahead of time.** An early close shows from pre-market
+  ("Pre-market · Early close 13:00") and overnight before it; from 16:00 on a
+  closed evening, tomorrow's holiday or early close shows ("Closed · Tomorrow
+  Thanksgiving Day"). With the countdown setting on, the note follows the
+  countdown. Before, an early close appeared only at 09:30.
 - Less work each second: holiday tables are built once a year and the London
   and Tokyo chips update once a minute. On a test Mac this cut the clock's
   per-second calendar work from about 1.7 ms to 0.02 ms.

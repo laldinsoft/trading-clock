@@ -23,11 +23,22 @@ struct SettingsView: View {
             Section("Sound") {
                 Toggle("Mute everything", isOn: $settings.muted)
                 Slider(value: $settings.volume, in: 0...1) { Text("Volume") }
-                Picker("Candle-close tick", selection: $settings.candleTickMinutes) {
-                    Text("Off").tag(0); Text("Every 5 min").tag(5); Text("Every 15 min").tag(15)
+                Picker("Heads-up", selection: $settings.headsUpMinutes) {
+                    ForEach(HeadsUp.choices, id: \.self) { m in Text(m == 0 ? "Off" : "\(m) min before").tag(m) }
                 }
-                Text("A soft tick at each candle close during regular hours.").font(.caption).foregroundStyle(.secondary)
+                Text("Before the open, the close and the after-hours close: a soft double tick, and the session line counts down.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
+            Section("Candles") {
+                Picker("Timeframe", selection: $settings.candleMinutes) {
+                    ForEach(Candle.choices, id: \.self) { m in Text(m == 60 ? "1 hour" : "\(m) min").tag(m) }
+                }
+                Toggle("Tick at each candle close", isOn: $settings.candleTick)
+                Toggle("Show time to the candle close", isOn: $settings.candleCountdown)
+                Text("In regular hours. Candles start at the open, 09:30. The countdown shows on the session line once the opening range is done.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            AlertsSection(settings: settings, sounds: model.sounds)
             Section("Events") {
                 Grid(alignment: .leading, verticalSpacing: 6) {
                     GridRow {

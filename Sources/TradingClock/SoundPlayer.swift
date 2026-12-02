@@ -35,6 +35,39 @@ final class SoundPlayer {
         play("Sounds/candle_tick")
     }
 
+    /// Before the open and the closes: the candle tick twice, so it isn't taken for a candle close.
+    func headsUp() {
+        guard !settings.muted else { return }
+        play("Sounds/candle_tick")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) { [weak self] in self?.play("Sounds/candle_tick") }
+    }
+
+    /// One of the user's alerts: the pre-market bell (one mid note) and/or the label in
+    /// the system voice. No bundled recording exists for a label the user typed.
+    func alert(_ a: CustomAlert) {
+        guard !settings.muted else { return }
+        if a.chime { play("Sounds/\(EventKind.preMarketOpen.key)") }
+        if a.speak {
+            let delay: TimeInterval = a.chime ? 0.55 : 0
+            let text = a.title
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.say(text) }
+        }
+    }
+
+    /// For the Play button beside an alert in Settings.
+    func preview(_ a: CustomAlert) {
+        play("Sounds/\(EventKind.preMarketOpen.key)")
+        let text = a.title
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in self?.say(text) }
+    }
+
+    private func say(_ text: String) {
+        let u = AVSpeechUtterance(string: text)
+        u.rate = 0.45
+        u.volume = Float(settings.volume)
+        synthesizer.speak(u)
+    }
+
     /// For the Test Sounds menu: chime and phrase regardless of per-event settings.
     func preview(_ kind: EventKind) {
         play("Sounds/\(kind.key)")
