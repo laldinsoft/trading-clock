@@ -49,7 +49,7 @@ an eye on London and Tokyo beside the session line.
 2. Drag **Trading Clock** onto the **Applications** folder in that window.
 3. Open Trading Clock from Applications. The clock appears top-right and a clock icon appears in the menu bar.
 
-The download is signed by Laldinsoft Ltd and notarized by Apple, so it opens normally. To update, download the new version and replace the app in Applications. To uninstall, quit it from its menu and move it to the Trash.
+The download is signed by Laldinsoft Ltd and notarized by Apple, so it opens normally. Versions after 0.3.0 update themselves: they check this page's releases at launch and once a day, install a new version outside regular hours and reopen. **Check for Updates…** in the menu does it on demand, and Settings ▸ Updates turns the automatic check or install off. Version 0.3.0 and earlier don't have this: download the new version once and replace the app in Applications. To uninstall, quit it from its menu and move it to the Trash.
 
 ## Build from source
 

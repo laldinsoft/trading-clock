@@ -6,11 +6,13 @@ import TradingClockCore
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let settings = AppSettings.shared
     private lazy var model = ClockModel(settings: settings)
+    private lazy var updater = Updater(settings: settings, model: model)
     private var panel: ClockPanel!
     private var statusItem: NSStatusItem!
     private var settingsWindow: NSWindow?
     private let menu = NSMenu()
     private var muteItem: NSMenuItem!, clickThroughItem: NSMenuItem!, loginItem: NSMenuItem!, showItem: NSMenuItem!, realTimeItem: NSMenuItem!
+    private var installUpdateItem: NSMenuItem!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
@@ -20,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         model.start()
         applyLaunchArguments()
         snapshotIfRequested()
+        updater.start()
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = NSImage(systemSymbolName: "clock", accessibilityDescription: "Trading Clock")
@@ -104,6 +107,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
 
         add("Settings…", #selector(openSettings), key: ",")
+        add("Check for Updates…", #selector(checkForUpdates), key: "")
+        installUpdateItem = add("Install Update", #selector(installUpdate), key: "")
+        installUpdateItem.isHidden = true
         loginItem = add("Launch at Login", #selector(toggleLogin), key: "")
         menu.addItem(.separator())
         add("Quit Trading Clock", #selector(quit), key: "q")
@@ -123,6 +129,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         clickThroughItem.state = settings.clickThrough ? .on : .off
         loginItem.state = LoginItemManager.isEnabled ? .on : .off
         realTimeItem.isEnabled = model.isSimulating
+        if let pending = updater.pending {
+            installUpdateItem.title = "Install \(pending.version) and Relaunch"
+            installUpdateItem.isHidden = false
+        } else {
+            installUpdateItem.isHidden = true
+        }
     }
 
     @objc private func toggleClock() {
@@ -148,12 +160,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
     @objc private func quit() { NSApp.terminate(nil) }
+    @objc private func checkForUpdates() { Task { await updater.check(userInitiated: true) } }
+    @objc private func installUpdate() { updater.installPending() }
 
     @objc private func openSettings() {
         if settingsWindow == nil {
             let w = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
             w.title = "Trading Clock Settings"
-            w.contentView = NSHostingView(rootView: SettingsView(settings: settings, model: model))
+            w.contentView = NSHostingView(rootView: SettingsView(settings: settings, model: model, updater: updater))
             w.isReleasedWhenClosed = false
             w.center()
             settingsWindow = w
