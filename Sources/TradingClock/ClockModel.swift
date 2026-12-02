@@ -14,7 +14,7 @@ final class ClockModel {
     /// The line under the clock when the opening-range bar isn't showing: the session
     /// ("Pre-market · Early close 13:00"), or a countdown ("Open in 4:59", "5m closes in
     /// 2:13", "CPI in 3:00"). Decided by `ClockLogic.sessionLine`.
-    private(set) var line = SessionLine("", .status)
+    private(set) var line = SessionLine(lead: "", kind: .status)
     private(set) var nextBoundary: MarketEvent?
     private(set) var range: RangeProgress?
     /// The event that just fired; cleared a few seconds later so the view can flash it.

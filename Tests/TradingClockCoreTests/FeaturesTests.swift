@@ -6,8 +6,16 @@ final class FeaturesTests: XCTestCase {
     let cal = NYSECalendar()
     let wed = Day(2026, 9, 23)
 
-    private func line(_ at: Date, _ o: LineOptions = LineOptions()) -> SessionLine {
-        ClockLogic.sessionLine(at: at, calendar: cal, options: o)
+    /// The line's full string and style, which is what these tests pin.
+    struct Shown: Equatable {
+        let text: String
+        let kind: SessionLine.Kind
+        init(_ text: String, _ kind: SessionLine.Kind) { self.text = text; self.kind = kind }
+    }
+
+    private func line(_ at: Date, _ o: LineOptions = LineOptions()) -> Shown {
+        let l = ClockLogic.sessionLine(at: at, calendar: cal, options: o)
+        return Shown(l.text, l.kind)
     }
 
     private func fire(_ from: Date, _ to: Date, _ o: LineOptions) -> [Firing] {
@@ -56,10 +64,10 @@ final class FeaturesTests: XCTestCase {
 
     func testHeadsUpLineCountsDown() {
         let o = LineOptions(headsUpMinutes: 5)
-        XCTAssertEqual(line(wed.at(hour: 9, minute: 25, second: 1), o), SessionLine("Open in 4:59", .countdown))
-        XCTAssertEqual(line(wed.at(hour: 9, minute: 24, second: 59), o), SessionLine("Pre-market", .status))
-        XCTAssertEqual(line(wed.at(hour: 15, minute: 58), o), SessionLine("Close in 2:00", .countdown))
-        XCTAssertEqual(line(wed.at(hour: 19, minute: 59, second: 30), o), SessionLine("Day close in 0:30", .countdown))
+        XCTAssertEqual(line(wed.at(hour: 9, minute: 25, second: 1), o), Shown("Open in 4:59", .countdown))
+        XCTAssertEqual(line(wed.at(hour: 9, minute: 24, second: 59), o), Shown("Pre-market", .status))
+        XCTAssertEqual(line(wed.at(hour: 15, minute: 58), o), Shown("Close in 2:00", .countdown))
+        XCTAssertEqual(line(wed.at(hour: 19, minute: 59, second: 30), o), Shown("Day close in 0:30", .countdown))
     }
 
     func testAHeadsUpAndABellAtTheSameMomentBothSound() {
@@ -96,7 +104,7 @@ final class FeaturesTests: XCTestCase {
             XCTAssertEqual(fire(t.addingTimeInterval(-1), t, LineOptions(alerts: [a])), [.alert(a)], "\(d)")
             let nextWeek = d.adding(days: 7).at(hour: 10, minute: 20)
             XCTAssertEqual(fire(nextWeek.addingTimeInterval(-1), nextWeek, LineOptions(alerts: [a])), [])
-            XCTAssertEqual(line(t.addingTimeInterval(-90), LineOptions(alerts: [a])), SessionLine("Call in 1:30", .countdown))
+            XCTAssertEqual(line(t.addingTimeInterval(-90), LineOptions(alerts: [a])), Shown("Call in 1:30", .countdown))
         }
     }
 
@@ -119,12 +127,12 @@ final class FeaturesTests: XCTestCase {
     func testAlertLineFromFiveMinutesBeforeToAMinuteAfter() {
         let o = LineOptions(alerts: [cpi])
         let t = wed.at(hour: 8, minute: 30)
-        XCTAssertEqual(line(t.addingTimeInterval(-301), o), SessionLine("Pre-market", .status))
-        XCTAssertEqual(line(t.addingTimeInterval(-300), o), SessionLine("CPI in 5:00", .countdown))
-        XCTAssertEqual(line(t.addingTimeInterval(-61), o), SessionLine("CPI in 1:01", .countdown))
-        XCTAssertEqual(line(t, o), SessionLine("CPI now", .countdown))
-        XCTAssertEqual(line(t.addingTimeInterval(59), o), SessionLine("CPI now", .countdown))
-        XCTAssertEqual(line(t.addingTimeInterval(61), o), SessionLine("Pre-market", .status))
+        XCTAssertEqual(line(t.addingTimeInterval(-301), o), Shown("Pre-market", .status))
+        XCTAssertEqual(line(t.addingTimeInterval(-300), o), Shown("CPI in 5:00", .countdown))
+        XCTAssertEqual(line(t.addingTimeInterval(-61), o), Shown("CPI in 1:01", .countdown))
+        XCTAssertEqual(line(t, o), Shown("CPI now", .countdown))
+        XCTAssertEqual(line(t.addingTimeInterval(59), o), Shown("CPI now", .countdown))
+        XCTAssertEqual(line(t.addingTimeInterval(61), o), Shown("Pre-market", .status))
     }
 
     func testAnAlertBeatsTheHeadsUpOnTheLineButBothRing() {
@@ -168,12 +176,12 @@ final class FeaturesTests: XCTestCase {
 
     func testCandleCountdownAfterTheOpeningRange() {
         let o = LineOptions(candleMinutes: 5, candleCountdown: true)
-        XCTAssertEqual(line(wed.at(hour: 10, minute: 2, second: 47), o), SessionLine("5m closes in 2:13", .countdown))
+        XCTAssertEqual(line(wed.at(hour: 10, minute: 2, second: 47), o), Shown("5m closes in 2:13", .countdown))
         // Before 10:00 the range bar has the row; the line underneath stays the session.
-        XCTAssertEqual(line(wed.at(hour: 9, minute: 45), o), SessionLine("Open", .status))
+        XCTAssertEqual(line(wed.at(hour: 9, minute: 45), o), Shown("Open", .status))
         // Off, or outside regular hours: the session.
-        XCTAssertEqual(line(wed.at(hour: 10, minute: 2), LineOptions(candleMinutes: 5)), SessionLine("Open", .status))
-        XCTAssertEqual(line(wed.at(hour: 16, minute: 30), o), SessionLine("After-hours", .status))
+        XCTAssertEqual(line(wed.at(hour: 10, minute: 2), LineOptions(candleMinutes: 5)), Shown("Open", .status))
+        XCTAssertEqual(line(wed.at(hour: 16, minute: 30), o), Shown("After-hours", .status))
     }
 
     func testEveryTimeframe() {
@@ -211,17 +219,17 @@ final class FeaturesTests: XCTestCase {
 
     func testEarlyCloseFromPreMarket() {
         let fri = Day(2026, 11, 27)
-        XCTAssertEqual(line(fri.at(hour: 4, minute: 30)), SessionLine("Pre-market · Early close 13:00", .status))
-        XCTAssertEqual(line(fri.at(hour: 11, minute: 0)), SessionLine("Open · Early close 13:00", .status))
-        XCTAssertEqual(line(fri.at(hour: 2, minute: 0)), SessionLine("Closed · Early close 13:00 today", .status))
-        XCTAssertEqual(line(fri.at(hour: 14, minute: 0)), SessionLine("After-hours", .status))
+        XCTAssertEqual(line(fri.at(hour: 4, minute: 30)), Shown("Pre-market · Early close 13:00", .status))
+        XCTAssertEqual(line(fri.at(hour: 11, minute: 0)), Shown("Open · Early close 13:00", .status))
+        XCTAssertEqual(line(fri.at(hour: 2, minute: 0)), Shown("Closed · Early close 13:00 today", .status))
+        XCTAssertEqual(line(fri.at(hour: 14, minute: 0)), Shown("After-hours", .status))
         // Christmas Eve 2026 is a Thursday.
         XCTAssertEqual(line(Day(2026, 12, 24).at(hour: 8, minute: 0)).text, "Pre-market · Early close 13:00")
     }
 
     func testTheEveningBefore() {
-        XCTAssertEqual(line(Day(2026, 11, 25).at(hour: 21, minute: 0)), SessionLine("Closed · Tomorrow Thanksgiving Day", .status))
-        XCTAssertEqual(line(Day(2026, 11, 26).at(hour: 18, minute: 0)), SessionLine("Closed · Tomorrow early close 13:00", .status))
+        XCTAssertEqual(line(Day(2026, 11, 25).at(hour: 21, minute: 0)), Shown("Closed · Tomorrow Thanksgiving Day", .status))
+        XCTAssertEqual(line(Day(2026, 11, 26).at(hour: 18, minute: 0)), Shown("Closed · Tomorrow early close 13:00", .status))
         XCTAssertEqual(line(Day(2026, 12, 23).at(hour: 20, minute: 30)).text, "Closed · Tomorrow early close 13:00")
         // Not yet in after-hours (16:00–20:00): the market is still trading.
         XCTAssertEqual(line(Day(2026, 11, 25).at(hour: 17, minute: 0)).text, "After-hours")
@@ -246,8 +254,8 @@ final class FeaturesTests: XCTestCase {
 
     func testCountdownModeCarriesTheNotice() {
         let o = LineOptions(showCountdown: true)
-        XCTAssertEqual(line(Day(2026, 11, 27).at(hour: 8, minute: 30), o), SessionLine("Open in 1:00:00 · Early close 13:00", .countdown))
-        XCTAssertEqual(line(Day(2026, 11, 27).at(hour: 11, minute: 0), o), SessionLine("Close in 2:00:00", .countdown))
+        XCTAssertEqual(line(Day(2026, 11, 27).at(hour: 8, minute: 30), o), Shown("Open in 1:00:00 · Early close 13:00", .countdown))
+        XCTAssertEqual(line(Day(2026, 11, 27).at(hour: 11, minute: 0), o), Shown("Close in 2:00:00", .countdown))
         XCTAssertEqual(line(Day(2026, 11, 25).at(hour: 21, minute: 0), o).text, "Pre-market Fri 04:00 · Tomorrow Thanksgiving Day")
     }
 }

@@ -129,17 +129,132 @@ public enum Candle {
 
 // MARK: The session line
 
-/// What the line under the clock says, and in which style.
+/// Something unusual about the day, in three lengths for narrow panels (the designer's
+/// N0 full, N1 short, N2 shortest): "Tomorrow Martin Luther King Jr. Day", "Tomorrow MLK
+/// Day", "Tmrw MLK Day".
+public struct Notice: Equatable, Sendable {
+    public let full: String, short: String, shortest: String
+    public init(_ full: String, _ short: String? = nil, _ shortest: String? = nil) {
+        self.full = full
+        self.short = short ?? full
+        self.shortest = shortest ?? short ?? full
+    }
+    public var forms: [String] { [full, short, shortest] }
+}
+
+/// What the line under the clock says, in parts the view can drop or shorten as the
+/// panel narrows (see `rungs`), and in full as `text`.
 public struct SessionLine: Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
-        /// The session's name, in the session colour: "Pre-market · Early close 13:00".
+        /// The lead is the session's name, in the session colour: "Pre-market".
         case status
-        /// A countdown, in the secondary colour: "Open in 12:34", "5m closes in 2:13", "CPI in 4:12".
+        /// The lead is a countdown, in the secondary colour: "Open in 12:34", "5m closes in 2:13", "CPI in 4:12".
         case countdown
     }
-    public let text: String
+    /// What is happening now: the phase word, or a countdown.
+    public let lead: String
     public let kind: Kind
-    public init(_ text: String, _ kind: Kind) { self.text = text; self.kind = kind }
+    /// What is unusual about the day, drawn after the lead in the secondary colour.
+    public let notice: Notice?
+    /// For one of your alerts: its label and the part that is never cut (" in 3:00", " now").
+    public let alertLabel: String?
+    public let alertSuffix: String?
+
+    public init(lead: String, kind: Kind, notice: Notice? = nil, alertLabel: String? = nil, alertSuffix: String? = nil) {
+        self.lead = lead; self.kind = kind; self.notice = notice
+        self.alertLabel = alertLabel; self.alertSuffix = alertSuffix
+    }
+
+    /// The whole line with the full notice: "Closed · Tomorrow Thanksgiving Day". The record
+    /// of the line for tests and accessibility, whatever a narrow panel shows.
+    public var text: String { notice.map { "\(lead) · \($0.full)" } ?? lead }
+    public var leadIsPhaseWord: Bool { kind == .status }
+
+    /// One way to draw the row: the designer's ladder, tried in order until one fits.
+    public struct Rung: Equatable, Sendable {
+        public enum Chips: Equatable, Sendable { case full, label, dot, none }
+        /// The designer's number, 1–11.
+        public let number: Int
+        public let showsLead: Bool
+        /// Which form of the notice (0 full, 1 short, 2 shortest), or none.
+        public let noticeForm: Int?
+        public let chips: Chips
+        /// The last resort: the lead cut at its tail (an alert's label only, keeping its suffix).
+        public let cuts: Bool
+    }
+
+    /// The rungs for this line, in order, with those that would draw the same as an
+    /// earlier one left out. `hasChips` is false when no market chip is shown.
+    public func rungs(hasChips: Bool) -> [Rung] {
+        typealias R = Rung
+        let all: [R] = [
+            R(number: 1, showsLead: true, noticeForm: 0, chips: .full, cuts: false),
+            R(number: 2, showsLead: true, noticeForm: 1, chips: .full, cuts: false),
+            R(number: 3, showsLead: true, noticeForm: 1, chips: .label, cuts: false),
+            R(number: 4, showsLead: true, noticeForm: 1, chips: .dot, cuts: false),
+            R(number: 5, showsLead: true, noticeForm: 2, chips: .dot, cuts: false),
+            R(number: 6, showsLead: true, noticeForm: 1, chips: .none, cuts: false),
+            R(number: 7, showsLead: true, noticeForm: 2, chips: .none, cuts: false),
+            R(number: 8, showsLead: false, noticeForm: 1, chips: .none, cuts: false),
+            R(number: 9, showsLead: false, noticeForm: 2, chips: .none, cuts: false),
+            R(number: 10, showsLead: true, noticeForm: nil, chips: .none, cuts: false),
+            R(number: 11, showsLead: true, noticeForm: nil, chips: .none, cuts: true),
+        ]
+        var seen: [String] = [], out: [R] = []
+        for r in all {
+            // Without a notice, the notice forms say nothing; without chips, the chip forms are all "none".
+            let form = notice == nil ? nil : r.noticeForm
+            let chips = hasChips ? r.chips : .none
+            // Rungs 8–9 drop the lead: only a phase word, and only for a notice.
+            if !r.showsLead, !(leadIsPhaseWord && notice != nil) { continue }
+            let drawn = R(number: r.number, showsLead: r.showsLead, noticeForm: form, chips: chips, cuts: r.cuts)
+            let key = "\(drawn.showsLead)|\(form.map { notice!.forms[$0] } ?? "-")|\(chips)|\(r.cuts)"
+            if seen.contains(key) { continue }
+            seen.append(key)
+            out.append(drawn)
+        }
+        return out
+    }
+
+    /// What a rung draws, as text: the lead (or nothing) and the notice form. For tests.
+    public func drawn(_ r: Rung) -> String {
+        let n = r.noticeForm.flatMap { notice?.forms[$0] }
+        switch (r.showsLead, n) {
+        case (true, let n?): return "\(lead) · \(n)"
+        case (true, nil): return lead
+        case (false, let n?): return n
+        case (false, nil): return ""
+        }
+    }
+}
+
+extension SessionPhase {
+    /// The phase word on the session line.
+    public var lineWord: String {
+        switch self {
+        case .preMarket: return "Pre-market"
+        case .regular: return "Open"
+        case .afterHours: return "After-hours"
+        case .closed: return "Closed"
+        }
+    }
+}
+
+/// Short holiday names for narrow panels. One name per holiday at every width:
+/// "Washington's Birthday" is shown as "Presidents' Day" everywhere, and
+/// "Independence Day" is kept (the market closes on the observed day, which isn't
+/// always 4 July).
+public enum HolidayNames {
+    public static func display(_ rule: String) -> (full: String, short: String) {
+        switch rule {
+        case "New Year's Day": return (rule, "New Year's")
+        case "Martin Luther King Jr. Day": return (rule, "MLK Day")
+        case "Washington's Birthday": return ("Presidents' Day", "Presidents' Day")
+        case "Thanksgiving Day": return (rule, "Thanksgiving")
+        case "Christmas Day": return (rule, "Christmas")
+        default: return (rule, rule)
+        }
+    }
 }
 
 extension ClockLogic {
@@ -163,7 +278,8 @@ extension ClockLogic {
         }.min { abs($0.1.timeIntervalSince(now)) < abs($1.1.timeIntervalSince(now)) }
         if let (a, t) = upcoming {
             let left = t.timeIntervalSince(now)
-            return SessionLine(left > 0 ? "\(a.title) in \(Countdown.format(left))" : "\(a.title) now", .countdown)
+            let suffix = left > 0 ? " in \(Countdown.format(left))" : " now"
+            return SessionLine(lead: a.title + suffix, kind: .countdown, alertLabel: a.title, alertSuffix: suffix)
         }
 
         let day = Day(now)
@@ -174,36 +290,34 @@ extension ClockLogic {
         if options.headsUpMinutes > 0,
            let next = calendar.events(after: now, through: now.addingTimeInterval(Double(options.headsUpMinutes) * 60), stages: [])
             .first(where: { HeadsUp.kinds.contains($0.kind) }) {
-            return SessionLine(Countdown.line(to: next, from: now), .countdown)
+            return SessionLine(lead: Countdown.line(to: next, from: now), kind: .countdown)
         }
 
-        let notice = dayNotice(at: now, calendar: calendar)
+        let ahead = dayNotice(at: now, calendar: calendar)
 
         // 3. Candle countdown, once the opening range is over.
         if options.candleCountdown, options.candleMinutes > 0, phase == .regular, let s = session,
            RangeProgress(open: s.open, now: now) == nil,
            let close = Candle.nextClose(after: now, session: s, minutes: options.candleMinutes) {
-            var text = "\(Candle.label(options.candleMinutes)) closes in \(Countdown.format(close.timeIntervalSince(now)))"
-            if let notice { text += " · \(notice)" }
-            return SessionLine(text, .countdown)
+            let lead = "\(Candle.label(options.candleMinutes)) closes in \(Countdown.format(close.timeIntervalSince(now)))"
+            return SessionLine(lead: lead, kind: .countdown, notice: ahead)
         }
 
         // 4. The session.
         if options.showCountdown, let b = calendar.nextBoundary(after: now) {
-            var text = Countdown.line(to: b, from: now)
-            if let notice, phase != .regular { text += " · \(notice)" }
-            return SessionLine(text, .countdown)
+            return SessionLine(lead: Countdown.line(to: b, from: now), kind: .countdown, notice: phase != .regular ? ahead : nil)
         }
-        let holiday = session == nil && !day.isWeekend ? calendar.holidayName(day) : nil
-        var base = status(phase: phase, session: session, day: day, holiday: holiday)
-        if let notice {
-            switch phase {
-            case .preMarket: base = "Pre-market · \(notice)"
-            case .closed: base = "Closed · \(notice)"
-            default: break  // "Open · Early close 13:00" already says it; after-hours has nothing ahead today.
-            }
-        }
-        return SessionLine(base, .status)
+        return SessionLine(lead: phase.lineWord, kind: .status, notice: ahead ?? todayNotice(phase: phase, session: session, day: day, calendar: calendar))
+    }
+
+    /// Why a closed day is closed: "Weekend", the holiday's name, or "Market holiday" for a
+    /// closure from the overrides file. Nil on a trading day.
+    static func todayNotice(phase: SessionPhase, session: SessionTimes?, day: Day, calendar: NYSECalendar) -> Notice? {
+        guard phase == .closed, session == nil else { return nil }
+        if day.isWeekend { return Notice("Weekend") }
+        guard let rule = calendar.holidayName(day) else { return Notice("Market holiday") }
+        let n = HolidayNames.display(rule)
+        return Notice(n.full, n.short)
     }
 
     /// The heads-ups and alerts that sound in `(from, to]`, for the updater's quiet-time
@@ -225,23 +339,30 @@ extension ClockLogic {
     /// - "Early close 13:00 today" overnight before one;
     /// - from 16:00 on a closed evening (after the after-hours close, or on a weekend or
     ///   holiday), tomorrow's: "Tomorrow early close 13:00", "Tomorrow Thanksgiving Day".
-    public static func dayNotice(at now: Date, calendar: NYSECalendar) -> String? {
+    public static func dayNotice(at now: Date, calendar: NYSECalendar) -> Notice? {
         let day = Day(now)
         let session = calendar.session(on: day)
         let phase = session?.phase(at: now) ?? .closed
         if let s = session, s.isEarlyClose {
             let close = closeText(s)
             switch phase {
-            case .preMarket, .regular: return "Early close \(close)"
-            case .closed where now < s.preMarketOpen: return "Early close \(close) today"
+            case .preMarket, .regular: return Notice("Early close \(close)")
+            case .closed where now < s.preMarketOpen: return Notice("Early close \(close) today", "Early close \(close)")
             default: break
             }
         }
         guard phase == .closed, NewYork.calendar.component(.hour, from: now) >= 16 else { return nil }
         let tomorrow = day.adding(days: 1)
-        if let t = calendar.session(on: tomorrow), t.isEarlyClose { return "Tomorrow early close \(closeText(t))" }
+        if let t = calendar.session(on: tomorrow), t.isEarlyClose {
+            let close = closeText(t)
+            return Notice("Tomorrow early close \(close)", nil, "Tmrw early close \(close)")
+        }
         if !tomorrow.isWeekend, !calendar.isTradingDay(tomorrow) {
-            return "Tomorrow \(calendar.holidayName(tomorrow) ?? "market closed")"
+            guard let rule = calendar.holidayName(tomorrow) else {
+                return Notice("Tomorrow market closed", "Tomorrow closed", "Tmrw closed")
+            }
+            let n = HolidayNames.display(rule)
+            return Notice("Tomorrow \(n.full)", "Tomorrow \(n.short)", "Tmrw \(n.short)")
         }
         return nil
     }

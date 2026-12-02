@@ -7,7 +7,7 @@ import TradingClockCore
 @MainActor
 final class AppSettings {
     static let shared = AppSettings()
-    private let d = UserDefaults.standard
+    private let d: UserDefaults
 
     var volume: Double { didSet { d.set(volume, forKey: "volume") } }
     var muted: Bool { didSet { d.set(muted, forKey: "muted") } }
@@ -34,7 +34,7 @@ final class AppSettings {
     /// Polygon.io key for the optional online holiday check; empty means off. Kept in
     /// the Keychain, not the preferences.
     var polygonAPIKey: String { didSet { if polygonAPIKey != oldValue { secret.write(polygonAPIKey) } } }
-    private let secret: SecretStore = KeychainSecret.polygonKey
+    private let secret: SecretStore
     /// Daily check of the GOV.UK and Japanese Cabinet Office holiday lists.
     var checkWorldHolidays: Bool { didSet { d.set(checkWorldHolidays, forKey: "checkWorldHolidays") } }
     /// Look for a newer release at launch and about once a day.
@@ -46,9 +46,15 @@ final class AppSettings {
     private var silentEvents: Set<String> { didSet { d.set(Array(silentEvents), forKey: "silentEvents") } }
     private var spokenEvents: Set<String> { didSet { d.set(Array(spokenEvents), forKey: "spokenEvents") } }
 
-    private init() {
+    /// `AppSettings.shared` in the app; tests pass their own defaults suite and key store.
+    init(defaults: UserDefaults = .standard, secret: SecretStore = KeychainSecret.polygonKey) {
+        d = defaults
+        self.secret = secret
         d.register(defaults: ["volume": 0.5, "opacity": 0.85, "showLocalTime": true, "showSeconds": true, "showInfoLine": true,
-                              "autoCheckUpdates": true, "autoInstallUpdates": true, "candleCountdown": true,
+                              "autoCheckUpdates": true, "autoInstallUpdates": true,
+                              // Omer, 2 Dec: heads-up on at 5 minutes, candle countdown on. Registered
+                              // defaults only apply where nothing is stored, so saved choices stay.
+                              "headsUpMinutes": 5, "candleCountdown": true,
                               "spokenEvents": EventKind.allCases.filter(\.speaksByDefault).map(\.key)])
         volume = d.double(forKey: "volume")
         muted = d.bool(forKey: "muted")

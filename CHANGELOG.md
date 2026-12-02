@@ -47,7 +47,8 @@
   check on wake when one is due, so "every six hours" and "daily" hold.
 - **Heads-up before the bells.** Settings ▸ Sound ▸ Heads-up: off, or 1, 5 or
   10 minutes before the open, the close and the after-hours close. A soft double
-  tick, and the session line counts down ("Open in 4:59"). Off by default.
+  tick, and the session line counts down ("Open in 4:59"). On by default, 5
+  minutes before; a choice you've already saved is kept.
 - **Your own alerts.** Settings ▸ Your alerts: up to 20, each a New York time
   and a label, on chosen weekdays (skipping market holidays unless you untick
   that) or on one date, with the pre-market bell and/or the label spoken by the
@@ -63,6 +64,20 @@
   closed evening, tomorrow's holiday or early close shows ("Closed · Tomorrow
   Thanksgiving Day"). With the countdown setting on, the note follows the
   countdown. Before, an early close appeared only at 09:30.
+- **The line under the clock stays readable at any size.** It no longer shrinks
+  to fit: below about 300 points wide the digits give up a little height so the
+  line keeps at least 10 points and the chips 9. When there isn't room, the
+  line steps down instead: the holiday gets its short name ("Tomorrow MLK Day",
+  then "Tmrw MLK Day"), the London and Tokyo chips drop their countdowns, then
+  show just their dot and code, then step aside, and only then does the notice
+  give up the word "Closed". An alert's own label is cut last, never its "in
+  3:00". The note is drawn in grey so it stands out from the session word,
+  "Closed" and the pre-market and after-hours words are brighter than before,
+  and a closed market's chip is less faded. At the smallest sizes the "LOCAL"
+  label is left out; the small time beside the clock is still local time.
+- A simulation's "SIM 0:25" badge now sits at the start of the line under the
+  clock (before the opening-range bar when that is showing), with the red frame
+  round the clock as before.
 - Less work each second: holiday tables are built once a year and the London
   and Tokyo chips update once a minute. On a test Mac this cut the clock's
   per-second calendar work from about 1.7 ms to 0.02 ms.
