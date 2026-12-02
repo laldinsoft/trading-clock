@@ -20,8 +20,10 @@ final class AppSettings {
     var showCountdown: Bool { didSet { d.set(showCountdown, forKey: "showCountdown") } }
     /// 0 = off; otherwise a soft tick at every N-minute candle close during regular hours.
     var candleTickMinutes: Int { didSet { d.set(candleTickMinutes, forKey: "candleTickMinutes") } }
-    /// Polygon.io key for the optional online holiday check; empty means off.
-    var polygonAPIKey: String { didSet { d.set(polygonAPIKey, forKey: "polygonAPIKey") } }
+    /// Polygon.io key for the optional online holiday check; empty means off. Kept in
+    /// the Keychain, not the preferences.
+    var polygonAPIKey: String { didSet { if polygonAPIKey != oldValue { secret.write(polygonAPIKey) } } }
+    private let secret: SecretStore = KeychainSecret.polygonKey
     /// Daily check of the GOV.UK and Japanese Cabinet Office holiday lists.
     var checkWorldHolidays: Bool { didSet { d.set(checkWorldHolidays, forKey: "checkWorldHolidays") } }
     /// Look for a newer release at launch and about once a day.
@@ -46,7 +48,7 @@ final class AppSettings {
         showInfoLine = d.bool(forKey: "showInfoLine")
         showCountdown = d.bool(forKey: "showCountdown")
         candleTickMinutes = d.integer(forKey: "candleTickMinutes")
-        polygonAPIKey = d.string(forKey: "polygonAPIKey") ?? ""
+        polygonAPIKey = PolygonKey.migrate(defaults: d, store: secret)
         checkWorldHolidays = d.bool(forKey: "checkWorldHolidays")
         autoCheckUpdates = d.bool(forKey: "autoCheckUpdates")
         autoInstallUpdates = d.bool(forKey: "autoInstallUpdates")

@@ -41,11 +41,16 @@ public struct Day: Hashable, Comparable, CustomStringConvertible, Sendable {
     /// ISO form, `2026-09-23`.
     public var description: String { String(format: "%04d-%02d-%02d", year, month, day) }
 
-    /// Parses the ISO form; anything else returns nil.
+    /// Parses `2026-12-03`, also without leading zeros (`2026-12-3`) and with spaces
+    /// around it. A day that doesn't exist (`2026-02-30`) or anything else returns nil.
+    /// Use `description` for the one form lookups compare against.
     public init?(iso: String) {
-        let parts = iso.split(separator: "-").compactMap { Int($0) }
-        guard parts.count == 3, (1...12).contains(parts[1]), (1...31).contains(parts[2]) else { return nil }
-        self.init(parts[0], parts[1], parts[2])
+        let pieces = iso.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "-", omittingEmptySubsequences: false)
+        guard pieces.count == 3, pieces.allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0.isASCII && $0.isNumber } }),
+              let y = Int(pieces[0]), let m = Int(pieces[1]), let d = Int(pieces[2]),
+              (1900...2999).contains(y), (1...12).contains(m), (1...31).contains(d) else { return nil }
+        self.init(y, m, d)
+        guard Day(start) == self else { return nil }
     }
 }
 

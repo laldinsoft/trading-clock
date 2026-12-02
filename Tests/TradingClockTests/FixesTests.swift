@@ -1,0 +1,81 @@
+import Foundation
+import TradingClockCore
+import XCTest
+@testable import TradingClock
+
+final class PolygonKeyTests: XCTestCase {
+    private let suite = "com.laldinsoft.trading-clock.tests.polygon"
+    private var defaults: UserDefaults!
+
+    override func setUp() {
+        defaults = UserDefaults(suiteName: suite)
+        defaults.removePersistentDomain(forName: suite)
+    }
+
+    override func tearDown() { defaults.removePersistentDomain(forName: suite) }
+
+    func testMovesThePlainTextKeyIntoTheStore() {
+        defaults.set(" abc123 ", forKey: PolygonKey.legacyDefaultsKey)
+        let store = MemorySecret()
+        XCTAssertEqual(PolygonKey.migrate(defaults: defaults, store: store), "abc123")
+        XCTAssertEqual(store.value, "abc123")
+        XCTAssertNil(defaults.string(forKey: PolygonKey.legacyDefaultsKey), "removed from the preferences")
+    }
+
+    func testKeepsThePreferenceWhenTheStoreFails() {
+        defaults.set("abc123", forKey: PolygonKey.legacyDefaultsKey)
+        let store = MemorySecret()
+        store.fails = true
+        XCTAssertEqual(PolygonKey.migrate(defaults: defaults, store: store), "abc123", "still usable this launch")
+        XCTAssertEqual(defaults.string(forKey: PolygonKey.legacyDefaultsKey), "abc123", "not lost; tried again next launch")
+    }
+
+    func testStoreWinsWhenBothHaveOne() {
+        defaults.set("old", forKey: PolygonKey.legacyDefaultsKey)
+        let store = MemorySecret("new")
+        XCTAssertEqual(PolygonKey.migrate(defaults: defaults, store: store), "new")
+        XCTAssertEqual(defaults.string(forKey: PolygonKey.legacyDefaultsKey), "old", "left for the user to see; not overwriting a newer key")
+    }
+
+    func testNothingToMove() {
+        XCTAssertEqual(PolygonKey.migrate(defaults: defaults, store: MemorySecret()), "")
+    }
+
+    /// The login keychain, under a test service name. Skipped on CI, whose keychain is
+    /// not the user's.
+    func testKeychainRoundTrip() throws {
+        if ProcessInfo.processInfo.environment["CI"] != nil { throw XCTSkip("CI") }
+        let k = KeychainSecret(service: "com.laldinsoft.trading-clock.tests", account: "round-trip-\(UUID().uuidString)")
+        defer { k.write("") }
+        XCTAssertNil(k.read())
+        XCTAssertTrue(k.write("first"))
+        XCTAssertEqual(k.read(), "first")
+        XCTAssertTrue(k.write("second"))
+        XCTAssertEqual(k.read(), "second")
+        XCTAssertTrue(k.write(""))
+        XCTAssertNil(k.read())
+    }
+}
+
+@MainActor
+final class SimulationTests: XCTestCase {
+    func testAOneOffSimulationEndsByItself() {
+        let model = ClockModel(settings: AppSettings.shared)
+        model.simulate(.open, secondsBefore: 10)
+        XCTAssertTrue(model.isSimulating)
+        let end = try! XCTUnwrap(model.simulationEndsAt)
+        XCTAssertEqual(end.timeIntervalSinceNow, 10 + ClockLogic.simulationLinger, accuracy: 1)
+        XCTAssertNotNil(model.simulationSecondsLeft)
+        model.stopSimulating()
+        XCTAssertFalse(model.isSimulating)
+        XCTAssertNil(model.simulationEndsAt)
+    }
+
+    func testALaunchArgumentSimulationStays() {
+        let model = ClockModel(settings: AppSettings.shared)
+        model.simulate(.close, secondsBefore: 100, staysSimulated: true)
+        XCTAssertTrue(model.isSimulating)
+        XCTAssertNil(model.simulationEndsAt)
+        model.stopSimulating()
+    }
+}

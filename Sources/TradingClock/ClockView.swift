@@ -31,16 +31,34 @@ struct ClockView: View {
         }
         .background(Theme.background.opacity(settings.opacity))
         .overlay(alignment: .topTrailing) {
-            if model.isSimulating && !model.hidesSimulationBadge {
-                Text("SIM")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(Color(hex: 0xE06060))
-                    .padding(.horizontal, 5).padding(.vertical, 2)
-                    .background(Color(hex: 0xE06060).opacity(0.15), in: Capsule())
-                    .padding(6)
+            if showsSimulation {
+                // Hard to miss: a red frame round the whole clock, and the badge says when
+                // real time comes back.
+                GeometryReader { geo in
+                    let size = max(9, min(geo.size.height * 0.11, 15))
+                    Text(simulationBadge)
+                        .font(.system(size: size, weight: .bold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, size * 0.5).padding(.vertical, size * 0.15)
+                        .background(Self.simulationRed, in: Capsule())
+                        .padding(5)
+                        .frame(width: geo.size.width, height: geo.size.height, alignment: .topTrailing)
+                }
+            }
+        }
+        .overlay {
+            if showsSimulation {
+                RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Self.simulationRed, lineWidth: 2)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private static let simulationRed = Color(hex: 0xE06060)
+    private var showsSimulation: Bool { model.isSimulating && !model.hidesSimulationBadge }
+    /// "SIM 0:25" while a one-off simulation counts down to real time; "SIM" in a tour.
+    private var simulationBadge: String {
+        model.simulationSecondsLeft.map { "SIM \(Countdown.format(Double($0)))" } ?? "SIM"
     }
 
     private var digitColor: Color {

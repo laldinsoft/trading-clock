@@ -86,8 +86,9 @@ default every event chimes, and only the open and the four range stages speak.
 Optional layers sit on top of the rule-based calendars:
 
 1. **Online check.** Paste a free [Polygon.io](https://polygon.io) key in Settings.
-   The app fetches upcoming closures and early closes at launch and every six
-   hours, and keeps the last result on disk for offline launches.
+   The app keeps it in your Keychain, fetches upcoming closures and early closes
+   at launch and every six hours, and keeps the last result on disk for offline
+   launches. Clearing the key drops that result.
 2. **Manual file.** `~/Library/Application Support/TradingClock/calendar-overrides.json`:
 
    ```json
