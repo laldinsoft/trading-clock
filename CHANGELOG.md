@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **The US overnight session.** Since 6 December 2026, NYSE Arca and Nasdaq trade 23 hours a day, five days a
+  week, and the clock no longer says "Closed" all night. From 21:00 to 04:00 New York time it shows
+  "Overnight" in a colour of its own (dusk mauve). The NYSE listing market itself keeps its usual hours.
+- **"Closed" now means closed.** It shows in the hour's pause between the after-hours close and the overnight
+  open, which counts down ("Overnight in 42:10"), over the weekend from Friday 20:00 to Sunday 21:00
+  ("Closed · Weekend", now from Friday evening), and on holidays. There is no overnight session on the evening
+  before a market holiday; trading resumes at 21:00 on the holiday itself, or on Sunday when the holiday falls on
+  a Friday or a Monday.
+- **An overnight-open event at 21:00.** It appears in the countdown, Simulate, Test Sounds and the day tour. Its
+  chime (the pre-market bell for now), its spoken phrase and a heads-up before it are all off until you turn
+  them on: Settings ▸ Events, and Settings ▸ Sound ▸ Heads-up before the overnight open too. The other bells keep
+  their settings.
+
 ## 0.4.0 — 2026-12-02
 
 **Coming from 0.3.0 or earlier?** Those versions have no updater, so download this one by hand, once:

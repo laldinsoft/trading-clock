@@ -13,16 +13,23 @@ final class SoundPlayer {
     init(settings: AppSettings) {
         self.settings = settings
         for kind in EventKind.allCases {
-            preload("Sounds/\(kind.key)")
+            preload(Self.chime(kind))
             preload("Speech/\(kind.key)")
         }
         preload("Sounds/candle_tick")
     }
 
+    /// The bell for an event. The overnight open has no recording of its own yet and
+    /// borrows the pre-market bell (one mid note), the other extended-hours open; its
+    /// phrase falls back to the system voice.
+    static func chime(_ kind: EventKind) -> String {
+        kind == .overnightOpen ? "Sounds/\(EventKind.preMarketOpen.key)" : "Sounds/\(kind.key)"
+    }
+
     func announce(_ kind: EventKind) {
         guard !settings.muted else { return }
         let chime = settings.chimes(kind)
-        if chime { play("Sounds/\(kind.key)") }
+        if chime { play(Self.chime(kind)) }
         if settings.speaks(kind) {
             // Let the chime ring before the voice comes in.
             let delay: TimeInterval = chime ? 0.55 : 0
@@ -70,7 +77,7 @@ final class SoundPlayer {
 
     /// For the Test Sounds menu: chime and phrase regardless of per-event settings.
     func preview(_ kind: EventKind) {
-        play("Sounds/\(kind.key)")
+        play(Self.chime(kind))
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in self?.speak(kind) }
     }
 

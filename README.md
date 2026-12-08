@@ -15,15 +15,24 @@ an eye on London and Tokyo beside the session line.
 ![Trading Clock during the opening range](docs/range.png)
 
 - **Always New York time**, DST handled, with your local time tiny beside it.
-- **Session colours.** Slate blue in pre-market (04:00), warm white during regular
-  hours (09:30), amber after-hours (16:00), dim grey when closed (20:00).
+- **Session colours.** Dusk mauve in the overnight session (21:00), slate blue in
+  pre-market (04:00), warm white during regular hours (09:30), amber after-hours (16:00),
+  dim grey when closed (20:00).
+- **The US overnight session.** Since 6 December 2026, NYSE Arca and Nasdaq trade 23
+  hours a day, five days a week. From 21:00 to 04:00 the clock says "Overnight", and
+  the hour's pause before it counts down: "Overnight in 42:10". The week opens Sunday
+  at 21:00 and ends Friday at 20:00. There is no overnight session on the evening
+  before a market holiday; trading resumes at 21:00 on the holiday itself, or on
+  Sunday when the holiday falls on a Friday or a Monday. The NYSE listing market
+  itself keeps its usual hours.
 - **Four bells**, each a different contour so you know which one rang: pre-market
-  open, the open, the close, the after-hours close.
+  open, the open, the close, the after-hours close. A fifth marks the overnight open
+  at 21:00; it is silent until you turn it on in Settings.
 - **Opening range bar.** From 09:30 a bar under the clock fills through 5, 10, 15
   and 30 minutes, each stage its own colour, with a countdown to the next one. A
   soft tick and a short phrase mark each stage ("Fifteen minute range set").
-- **Session line** the rest of the day: "Pre-market", "Open", "After-hours", "Closed",
-  with a note when the day is unusual, given ahead of time: the evening before
+- **Session line** the rest of the day: "Overnight", "Pre-market", "Open", "After-hours",
+  "Closed", with a note when the day is unusual, given ahead of time: the evening before
   ("Closed · Tomorrow Thanksgiving Day", "Closed · Tomorrow early close 13:00") and
   through pre-market ("Pre-market · Early close 13:00"). On a small clock the note
   shortens ("Tmrw MLK Day") instead of the text shrinking. A countdown to the next
@@ -34,7 +43,7 @@ an eye on London and Tokyo beside the session line.
   each close is optional.
 - **Heads-up.** Five minutes before the open, the close and the after-hours close,
   a soft double tick, and the line counts down: "Open in 4:59". Settings changes it
-  to 1 or 10 minutes, or off.
+  to 1 or 10 minutes, or off, and can add one before the overnight open.
 - **Your own alerts.** Up to 20, each a New York time and a label, on chosen weekdays
   or one date. Each chimes, speaks its label, or both, and the line counts down from
   five minutes before: "CPI in 3:00".
@@ -104,7 +113,8 @@ whole day in two minutes, check for updates, and turn on Launch at Login.
 | Check for updates | **Check for Updates…** from the menu |
 
 Settings let you choose, per event, whether it chimes and whether it speaks. By
-default every event chimes, and only the open and the four range stages speak.
+default every event chimes except the overnight open, and only the open and the four
+range stages speak.
 
 ### Calendar overrides
 
@@ -170,7 +180,7 @@ a speech file is missing the app falls back to the system voice.
 ```
 
 Event keys: `premarket_open`, `market_open`, `range_5`, `range_10`, `range_15`,
-`range_30`, `market_close`, `day_close`.
+`range_30`, `market_close`, `day_close`, `overnight_open`.
 
 ## License
 

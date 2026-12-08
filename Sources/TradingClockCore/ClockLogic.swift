@@ -6,7 +6,8 @@ public enum Firing: Equatable, Sendable {
     case event(EventKind)
     /// The soft tick at a candle close during regular hours.
     case candleTick
-    /// The chosen lead before the open, the close or the after-hours close.
+    /// The chosen lead before the open, the close or the after-hours close (and the
+    /// overnight open, when chosen).
     case headsUp(EventKind)
     /// One of the user's own alerts, at its time.
     case alert(CustomAlert)
@@ -40,7 +41,7 @@ public enum ClockLogic {
         if options.headsUpMinutes > 0 {
             let lead = Double(options.headsUpMinutes) * 60
             out += calendar.events(after: from.addingTimeInterval(lead), through: now.addingTimeInterval(lead), stages: [])
-                .filter { HeadsUp.kinds.contains($0.kind) }
+                .filter { options.headsUpKinds.contains($0.kind) }
                 .map { .headsUp($0.kind) }
         }
         out += options.alerts.flatMap { a in a.times(after: from, through: now, calendar: calendar).map { _ in Firing.alert(a) } }
@@ -65,6 +66,7 @@ public enum ClockLogic {
     /// "Pre-market", "Open · Early close 13:00", "Closed · Thanksgiving Day".
     public static func status(phase: SessionPhase, session: SessionTimes?, day: Day, holiday: String?) -> String {
         switch phase {
+        case .overnight: return "Overnight"
         case .preMarket: return "Pre-market"
         case .regular: return session?.isEarlyClose == true ? "Open · Early close 13:00" : "Open"
         case .afterHours: return "After-hours"

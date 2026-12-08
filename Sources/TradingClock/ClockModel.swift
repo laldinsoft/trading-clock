@@ -157,12 +157,14 @@ final class ClockModel {
     var isTouring: Bool { tourTask != nil }
 
     /// Walks the day in about two minutes: each event ten seconds out, then a pause
-    /// to see the state it leaves behind, then real time again.
+    /// to see the state it leaves behind, then real time again. It ends with the evening
+    /// pause and the overnight open.
     func tour() {
         tourTask?.cancel()
         let steps: [(EventKind, TimeInterval)] = [
             (.preMarketOpen, 8), (.open, 10), (.rangeStage(minutes: 5), 8), (.rangeStage(minutes: 10), 8),
             (.rangeStage(minutes: 15), 8), (.rangeStage(minutes: 30), 8), (.close, 8), (.afterHoursClose, 8),
+            (.overnightOpen, 8),
         ]
         tourTask = Task { [weak self] in
             for (kind, lead) in steps {
@@ -193,7 +195,7 @@ final class ClockModel {
 
         let day = Day(now)
         let session = calendar.session(on: day)
-        phase = session?.phase(at: now) ?? .closed
+        phase = calendar.phase(at: now)
         holidayName = session == nil && !day.isWeekend ? calendar.holidayName(day) : nil
         range = session.flatMap { RangeProgress(open: $0.open, now: now) }
         nextBoundary = calendar.nextBoundary(after: now)
