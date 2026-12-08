@@ -33,7 +33,19 @@ final class SessionRowLadderTests: XCTestCase {
         Case(name: "candle-chips", at: Day(2026, 12, 2).at(hour: 10, minute: 2, second: 47), spec: [6, 4, 3, 1]),
         Case(name: "candle-earlyclose", at: Day(2026, 11, 27).at(hour: 12, minute: 40), spec: [10, 6, 4, 4]),
         Case(name: "thanksgiving-eve", at: Day(2026, 11, 25).at(hour: 20, minute: 30), spec: [8, 6, 4, 4]),
-        Case(name: "tomorrow-earlyclose", at: Day(2026, 12, 23).at(hour: 20, minute: 30), spec: [9, 6, 4, 4]),
+        // The designer's case was 23 Dec 20:30, which is now the pause before an overnight
+        // session ("Overnight in 30:00 · …", below). The same line, before 23/5 trading began:
+        Case(name: "tomorrow-earlyclose", at: Day(2026, 11, 26).at(hour: 20, minute: 30), spec: [9, 6, 4, 4]),
+    ]
+
+    /// Lines new with the overnight session, not mocked by the designer.
+    static let overnightCases: [(name: String, at: Date)] = [
+        ("pause", Day(2026, 12, 9).at(hour: 20, minute: 30)),
+        ("pause-earlyclose", Day(2026, 12, 23).at(hour: 20, minute: 30)),
+        ("overnight", Day(2026, 12, 9).at(hour: 22, minute: 0)),
+        ("overnight-earlyclose", Day(2026, 12, 23).at(hour: 22, minute: 0)),
+        ("overnight-today", Day(2026, 12, 24).at(hour: 2, minute: 0)),
+        ("friday-night", Day(2026, 12, 11).at(hour: 20, minute: 30)),
     ]
     static let sizes: [CGSize] = [CGSize(width: 160, height: 44), CGSize(width: 260, height: 70),
                                   CGSize(width: 420, height: 150), CGSize(width: 700, height: 220)]
@@ -128,6 +140,28 @@ final class SessionRowLadderTests: XCTestCase {
         print(table)
     }
 
+    /// The overnight lines fit at every size without cutting, and a wider panel never
+    /// picks a later rung.
+    func testOvernightLinesFitWithoutCutting() {
+        _ = NSApplication.shared
+        var table = ""
+        for c in Self.overnightCases {
+            for s in Self.sizes {
+                let (_, r) = Self.winner(at: c.at, size: s)
+                XCTAssertNotEqual(r.rung, 11, "\(c.name) \(s): \(r.shows)")
+                table += "LADDER \(c.name) \(Int(s.width))x\(Int(s.height)): rung \(r.rung) · \(r.shows)\n"
+            }
+            var last = -1
+            for w in stride(from: 160, through: 760, by: 40) {
+                let h = max(44, CGFloat(w) * 150 / 420)
+                let (_, r) = Self.winner(at: c.at, size: CGSize(width: CGFloat(w), height: h))
+                if last >= 0 { XCTAssertLessThanOrEqual(r.candidateIndex, last, "\(c.name) at \(w)") }
+                last = r.candidateIndex
+            }
+        }
+        print(table)
+    }
+
     func testCountdownModeFitsAtTheMinimumWithoutCutting() {
         // Not mocked by the designer: "Pre-market Mon 04:00 · …" at 160 pt.
         _ = NSApplication.shared
@@ -203,5 +237,34 @@ final class DefaultsTests: XCTestCase {
         XCTAssertFalse(s.candleCountdown)
         d.set(10, forKey: "headsUpMinutes")
         XCTAssertEqual(AppSettings(defaults: d, secret: MemorySecret()).headsUpMinutes, 10)
+    }
+
+    /// The overnight open (21:00) is new: no chime, no voice and no heads-up until turned
+    /// on, for a fresh install and for anyone who already saved their bell choices.
+    func testTheOvernightOpenIsQuietUntilTurnedOn() {
+        let fresh = AppSettings(defaults: d, secret: MemorySecret())
+        XCTAssertFalse(fresh.chimes(.overnightOpen))
+        XCTAssertFalse(fresh.speaks(.overnightOpen))
+        XCTAssertFalse(fresh.headsUpOvernight)
+        XCTAssertFalse(fresh.lineOptions.headsUpKinds.contains(.overnightOpen))
+        for kind in EventKind.allCases where kind != .overnightOpen { XCTAssertTrue(fresh.chimes(kind), kind.key) }
+
+        d.removePersistentDomain(forName: suite)
+        d.set(["market_close"], forKey: "silentEvents")
+        d.set(["market_open"], forKey: "spokenEvents")
+        let saved = AppSettings(defaults: d, secret: MemorySecret())
+        XCTAssertFalse(saved.chimes(.overnightOpen))
+        XCTAssertFalse(saved.chimes(.close))
+        XCTAssertTrue(saved.chimes(.open))
+
+        saved.setChimes(.overnightOpen, true)
+        saved.headsUpOvernight = true
+        let reloaded = AppSettings(defaults: d, secret: MemorySecret())
+        XCTAssertTrue(reloaded.chimes(.overnightOpen))
+        XCTAssertTrue(reloaded.headsUpOvernight)
+        XCTAssertTrue(reloaded.lineOptions.headsUpKinds.contains(.overnightOpen))
+        XCTAssertFalse(reloaded.chimes(.close), "other choices kept")
+        reloaded.setChimes(.overnightOpen, false)
+        XCTAssertFalse(AppSettings(defaults: d, secret: MemorySecret()).chimes(.overnightOpen))
     }
 }

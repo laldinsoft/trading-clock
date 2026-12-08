@@ -1,13 +1,15 @@
 import SwiftUI
 import TradingClockCore
 
-/// Colours chosen for glance-reading during a session: low-arousal cool tones while
-/// preparing, the brightest neutral while live, a warm wind-down, and a dim rest.
+/// Colours chosen for glance-reading during a session: a muted dusk tone overnight,
+/// low-arousal cool tones while preparing, the brightest neutral while live, a warm
+/// wind-down, and a dim rest.
 enum Theme {
     static let background = Color(hex: 0x0F1114)
 
     static func digits(for phase: SessionPhase) -> Color {
         switch phase {
+        case .overnight: return Color(hex: 0xD0A2CC)   // dusk mauve: trading, but thin; 8.75:1 on the background
         case .preMarket: return Color(hex: 0x8FB0D6)   // slate blue: calm, "prepare"
         case .regular: return Color(hex: 0xF4F2EC)     // warm white: maximum legibility, "live"
         case .afterHours: return Color(hex: 0xD9A65A)  // amber: winding down
@@ -41,6 +43,7 @@ enum Theme {
         case .rangeStage(let m): return stage(RangeStage.standard.first { $0.minutes == m } ?? RangeStage(minutes: m, label: ""))
         case .close: return digits(for: .afterHours)
         case .afterHoursClose: return digits(for: .closed)
+        case .overnightOpen: return digits(for: .overnight)
         }
     }
 }

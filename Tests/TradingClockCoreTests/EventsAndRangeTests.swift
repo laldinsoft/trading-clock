@@ -59,6 +59,9 @@ final class EventsAndRangeTests: XCTestCase {
     func testPhrasesAndKeys() {
         XCTAssertEqual(EventKind.rangeStage(minutes: 15).phrase, "Fifteen minute range set.")
         XCTAssertEqual(EventKind.rangeStage(minutes: 5).phrase, "Five minutes.")
-        XCTAssertEqual(EventKind.allCases.map(\.key), ["premarket_open", "market_open", "range_5", "range_10", "range_15", "range_30", "market_close", "day_close"])
+        XCTAssertEqual(EventKind.allCases.map(\.key), ["premarket_open", "market_open", "range_5", "range_10", "range_15", "range_30",
+                                                       "market_close", "day_close", "overnight_open"])
+        XCTAssertEqual(EventKind.overnightOpen.phrase, "Overnight open.")
+        XCTAssertEqual(EventKind.allCases.filter { !$0.chimesByDefault }, [.overnightOpen])
     }
 }

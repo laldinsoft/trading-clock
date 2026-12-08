@@ -230,7 +230,9 @@ final class FeaturesTests: XCTestCase {
     func testTheEveningBefore() {
         XCTAssertEqual(line(Day(2026, 11, 25).at(hour: 21, minute: 0)), Shown("Closed · Tomorrow Thanksgiving Day", .status))
         XCTAssertEqual(line(Day(2026, 11, 26).at(hour: 18, minute: 0)), Shown("Closed · Tomorrow early close 13:00", .status))
-        XCTAssertEqual(line(Day(2026, 12, 23).at(hour: 20, minute: 30)).text, "Closed · Tomorrow early close 13:00")
+        // From 6 Dec 2026 the evening pause counts down to the overnight session, and the
+        // notice follows the countdown.
+        XCTAssertEqual(line(Day(2026, 12, 23).at(hour: 20, minute: 30)), Shown("Overnight in 30:00 · Tomorrow early close 13:00", .countdown))
         // Not yet in after-hours (16:00–20:00): the market is still trading.
         XCTAssertEqual(line(Day(2026, 11, 25).at(hour: 17, minute: 0)).text, "After-hours")
         // Nor in the morning.

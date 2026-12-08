@@ -74,7 +74,7 @@ struct SessionRow: View {
     static func phaseColor(_ phase: SessionPhase) -> Color {
         switch phase {
         case .regular: return Theme.digits(for: .regular).opacity(0.55)
-        case .preMarket, .afterHours: return Theme.digits(for: phase).opacity(0.70)
+        case .overnight, .preMarket, .afterHours: return Theme.digits(for: phase).opacity(0.70)  // overnight 4.81:1
         case .closed: return Theme.digits(for: .closed)
         }
     }

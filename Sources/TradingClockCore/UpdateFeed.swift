@@ -138,7 +138,9 @@ public enum UpdateTiming {
     public static let margin: TimeInterval = 10 * 60
 
     /// Never during regular hours, and never within ten minutes of a bell on either side:
-    /// a session bell, a range stage, or any of `otherBells` (heads-ups, the user's alerts).
+    /// a session bell (the overnight open included, chime or not), a range stage, or any of
+    /// `otherBells` (heads-ups, the user's alerts). The overnight session counts as outside
+    /// regular hours, like pre-market and after-hours.
     public static func isQuiet(at now: Date, calendar: NYSECalendar, otherBells: [Date] = [], margin: TimeInterval = margin) -> Bool {
         guard calendar.phase(at: now) != .regular else { return false }
         let from = now.addingTimeInterval(-margin), to = now.addingTimeInterval(margin)

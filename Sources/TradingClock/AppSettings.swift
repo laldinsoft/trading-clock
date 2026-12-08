@@ -26,6 +26,8 @@ final class AppSettings {
     var candleCountdown: Bool { didSet { d.set(candleCountdown, forKey: "candleCountdown") } }
     /// 0 = off; otherwise minutes of warning before the open, the close and the after-hours close.
     var headsUpMinutes: Int { didSet { d.set(headsUpMinutes, forKey: "headsUpMinutes") } }
+    /// The heads-up also comes before the overnight open at 21:00. Off unless turned on.
+    var headsUpOvernight: Bool { didSet { d.set(headsUpOvernight, forKey: "headsUpOvernight") } }
     /// The user's own alerts, as JSON.
     var customAlerts: [CustomAlert] {
         didSet { if let data = try? JSONEncoder().encode(customAlerts) { d.set(data, forKey: "customAlerts") } }
@@ -67,7 +69,12 @@ final class AppSettings {
     var autoInstallUpdates: Bool { didSet { d.set(autoInstallUpdates, forKey: "autoInstallUpdates") } }
     /// World markets whose chip is switched off, by id ("LDN", "TYO").
     private var hiddenMarkets: Set<String> { didSet { d.set(Array(hiddenMarkets), forKey: "hiddenMarkets") } }
+    /// Bells that chime unless switched off, by key.
     private var silentEvents: Set<String> { didSet { d.set(Array(silentEvents), forKey: "silentEvents") } }
+    /// Bells that stay quiet unless switched on (`EventKind.chimesByDefault` false: the
+    /// overnight open), by key. A separate list, so the default holds for anyone who has
+    /// already saved `silentEvents`.
+    private var chimedEvents: Set<String> { didSet { d.set(Array(chimedEvents), forKey: "chimedEvents") } }
     private var spokenEvents: Set<String> { didSet { d.set(Array(spokenEvents), forKey: "spokenEvents") } }
 
     /// `AppSettings.shared` in the app; tests pass their own defaults suite and key store.
@@ -91,6 +98,7 @@ final class AppSettings {
         (candleMinutes, candleTick) = Self.migrateCandle(d)
         candleCountdown = d.bool(forKey: "candleCountdown")
         headsUpMinutes = HeadsUp.choices.contains(d.integer(forKey: "headsUpMinutes")) ? d.integer(forKey: "headsUpMinutes") : 0
+        headsUpOvernight = d.bool(forKey: "headsUpOvernight")
         // Checked before anything uses them: bad records dropped, ids unique, at most 20.
         customAlerts = CustomAlert.load(d.data(forKey: "customAlerts"))
         polygonAPIKey = PolygonKey.migrate(defaults: d, store: secret)
@@ -99,6 +107,7 @@ final class AppSettings {
         autoInstallUpdates = d.bool(forKey: "autoInstallUpdates")
         hiddenMarkets = Set(d.stringArray(forKey: "hiddenMarkets") ?? [])
         silentEvents = Set(d.stringArray(forKey: "silentEvents") ?? [])
+        chimedEvents = Set(d.stringArray(forKey: "chimedEvents") ?? [])
         spokenEvents = Set(d.stringArray(forKey: "spokenEvents") ?? [])
     }
 
@@ -118,14 +127,22 @@ final class AppSettings {
 
     /// What the clock's firing and line logic needs from here.
     var lineOptions: LineOptions {
-        LineOptions(headsUpMinutes: headsUpMinutes, candleMinutes: candleMinutes, candleTick: candleTick,
-                    candleCountdown: candleCountdown, showCountdown: showCountdown, alerts: customAlerts)
+        LineOptions(headsUpMinutes: headsUpMinutes, headsUpOvernight: headsUpOvernight, candleMinutes: candleMinutes,
+                    candleTick: candleTick, candleCountdown: candleCountdown, showCountdown: showCountdown, alerts: customAlerts)
     }
 
     func shows(_ market: WorldMarket) -> Bool { !hiddenMarkets.contains(market.id) }
     func setShows(_ market: WorldMarket, _ on: Bool) { if on { hiddenMarkets.remove(market.id) } else { hiddenMarkets.insert(market.id) } }
-    func chimes(_ kind: EventKind) -> Bool { !silentEvents.contains(kind.key) }
-    func setChimes(_ kind: EventKind, _ on: Bool) { if on { silentEvents.remove(kind.key) } else { silentEvents.insert(kind.key) } }
+    func chimes(_ kind: EventKind) -> Bool {
+        kind.chimesByDefault ? !silentEvents.contains(kind.key) : chimedEvents.contains(kind.key)
+    }
+    func setChimes(_ kind: EventKind, _ on: Bool) {
+        if kind.chimesByDefault {
+            if on { silentEvents.remove(kind.key) } else { silentEvents.insert(kind.key) }
+        } else {
+            if on { chimedEvents.insert(kind.key) } else { chimedEvents.remove(kind.key) }
+        }
+    }
     func speaks(_ kind: EventKind) -> Bool { spokenEvents.contains(kind.key) }
     func setSpeaks(_ kind: EventKind, _ on: Bool) { if on { spokenEvents.insert(kind.key) } else { spokenEvents.remove(kind.key) } }
 }

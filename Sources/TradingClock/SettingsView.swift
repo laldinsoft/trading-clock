@@ -26,7 +26,9 @@ struct SettingsView: View {
                 Picker("Heads-up", selection: $settings.headsUpMinutes) {
                     ForEach(HeadsUp.choices, id: \.self) { m in Text(m == 0 ? "Off" : "\(m) min before").tag(m) }
                 }
-                Text("A soft double tick before the open, the close and the after-hours close, and a countdown on the session line.")
+                Toggle("Heads-up before the overnight open too", isOn: $settings.headsUpOvernight)
+                    .disabled(settings.headsUpMinutes == 0)
+                Text("A soft double tick before the open, the close and the after-hours close, and a countdown on the session line. Before the overnight open at 21:00 only if you turn it on.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Candles") {
@@ -57,6 +59,8 @@ struct SettingsView: View {
                     }
                 }
                 Text("Spoken: “\(EventKind.rangeStage(minutes: 15).phrase)” and similar short phrases.").font(.caption).foregroundStyle(.secondary)
+                Text("The overnight open is 21:00 New York time, when the US overnight session starts on NYSE Arca and Nasdaq. Its chime and its spoken phrase are both off until you turn them on.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section("Window") {
                 Slider(value: $settings.opacity, in: 0.2...1) { Text("Background opacity") }

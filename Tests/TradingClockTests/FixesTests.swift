@@ -72,6 +72,21 @@ final class SimulationTests: XCTestCase {
         XCTAssertNil(model.simulationEndsAt)
     }
 
+    func testSimulatingTheOvernightOpen() {
+        let model = ClockModel(settings: AppSettings.shared)
+        model.simulate(.overnightOpen, secondsBefore: 10, staysSimulated: true)
+        XCTAssertTrue(model.isSimulating)
+        XCTAssertEqual(model.phase, .closed)
+        XCTAssertEqual(model.nextBoundary?.kind, .overnightOpen)
+        XCTAssertEqual(NewYork.calendar.dateComponents([.hour, .minute], from: model.nextBoundary!.time), DateComponents(hour: 21, minute: 0))
+        // Sunday's pause is the weekend; a weeknight's counts down.
+        let sunday = Day(model.now).weekday == 1
+        XCTAssertEqual(model.line.text, sunday ? "Closed · Weekend" : "Overnight in 0:10")
+        model.offset += 15
+        XCTAssertEqual(model.phase, .overnight)
+        model.stopSimulating()
+    }
+
     func testALaunchArgumentSimulationStays() {
         let model = ClockModel(settings: AppSettings.shared)
         model.simulate(.close, secondsBefore: 100, staysSimulated: true)
