@@ -19,12 +19,13 @@ an eye on London and Tokyo beside the session line.
   pre-market (04:00), warm white during regular hours (09:30), amber after-hours (16:00),
   dim grey when closed (20:00).
 - **The US overnight session.** Since 6 December 2026, NYSE Arca and Nasdaq trade 23
-  hours a day, five days a week. From 21:00 to 04:00 the clock says "Overnight", and
-  the hour's pause before it counts down: "Overnight in 42:10". The week opens Sunday
-  at 21:00 and ends Friday at 20:00. There is no overnight session on the evening
-  before a market holiday; trading resumes at 21:00 on the holiday itself, or on
-  Sunday when the holiday falls on a Friday or a Monday. The NYSE listing market
-  itself keeps its usual hours.
+  hours a day, five days a week. From 21:00 to 04:00 (NYSE Arca's hours) the clock
+  says "Overnight", and the hour's pause before it counts down: "Overnight in 42:10".
+  The week opens Sunday at 21:00 and ends Friday at 20:00. The overnight session
+  starts at 21:00 on the evening before each trading day, so there is none on the
+  evening before a market holiday: after a Friday holiday it resumes Sunday at 21:00,
+  after a Monday holiday on Monday at 21:00. The NYSE listing market itself keeps its
+  usual hours.
 - **Four bells**, each a different contour so you know which one rang: pre-market
   open, the open, the close, the after-hours close. A fifth marks the overnight open
   at 21:00; it is silent until you turn it on in Settings.

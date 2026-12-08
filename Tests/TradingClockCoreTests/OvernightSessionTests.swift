@@ -2,8 +2,8 @@ import Foundation
 import XCTest
 @testable import TradingClockCore
 
-/// The US overnight session (23/5 trading on NYSE Arca and Nasdaq from Sunday 6 December
-/// 2026): 21:00–04:00 ET before every trading day, counted toward that day. Holiday rule and
+/// The US overnight session (23/5 trading from Sunday 6 December 2026), on NYSE Arca's
+/// hours: 21:00–04:00 ET before every trading day, counted toward that day. Holiday rule and
 /// examples from NYSE Arca's extended-hours FAQ (v5.0, November 2026).
 final class OvernightSessionTests: XCTestCase {
     let cal = NYSECalendar()
@@ -107,8 +107,9 @@ final class OvernightSessionTests: XCTestCase {
         XCTAssertNil(cal.session(on: Day(2026, 12, 4))?.overnightOpen)
     }
 
-    // MARK: Holidays (FAQ: the late session before the holiday is the last; trading resumes
-    // at 21:00 on the evening of the holiday, or on Sunday when it is a Friday or a Monday)
+    // MARK: Holidays (the session starts at 21:00 on the evening before each trading day:
+    // none on the evening before a holiday; after a Friday holiday it resumes Sunday 21:00,
+    // after a Monday holiday on Monday at 21:00)
 
     func testChristmas2026() {
         let eve = Day(2026, 12, 24), xmas = Day(2026, 12, 25)

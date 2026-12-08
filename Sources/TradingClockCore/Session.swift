@@ -15,8 +15,8 @@ public enum SessionPhase: String, CaseIterable, Sendable {
 }
 
 /// The boundaries of one trading day in New York. Since 6 December 2026 the day can
-/// start the evening before, with the US overnight session (NYSE Arca and Nasdaq; the
-/// NYSE listing market keeps its hours).
+/// start the evening before, with the US overnight session (NYSE Arca's hours, which
+/// the clock follows; the NYSE listing market keeps its hours).
 public struct SessionTimes: Equatable, Sendable {
     public let day: Day
     /// 21:00 on the evening before, when the overnight session for this day runs; nil
@@ -61,12 +61,11 @@ extension NYSECalendar {
 
     /// Session times for a day, or nil when the market is closed all day.
     ///
-    /// The overnight session (21:00–04:00 ET) belongs to the next trading day, and it
-    /// runs before every trading day from `firstOvernightDay`. That one rule gives NYSE
-    /// Arca's published schedule: the week opens Sunday 21:00 and ends Friday 20:00; on
-    /// the evening before a holiday the late session is the last one, and trading resumes
-    /// at 21:00 on the evening of the holiday (or Sunday, when the holiday is a Friday
-    /// or a Monday).
+    /// The overnight session (NYSE Arca, 21:00–04:00 ET) belongs to the next trading day:
+    /// it starts at 21:00 on the evening before each trading day from `firstOvernightDay`.
+    /// That one rule gives NYSE Arca's published schedule: the week opens Sunday 21:00 and
+    /// ends Friday 20:00; there is none on the evening before a holiday; after a Friday
+    /// holiday it resumes Sunday 21:00, after a Monday holiday on Monday at 21:00.
     public func session(on day: Day) -> SessionTimes? {
         guard isTradingDay(day) else { return nil }
         return SessionTimes(day: day, earlyClose: isEarlyClose(day), overnight: day >= Self.firstOvernightDay)

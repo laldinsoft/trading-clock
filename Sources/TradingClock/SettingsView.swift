@@ -59,7 +59,7 @@ struct SettingsView: View {
                     }
                 }
                 Text("Spoken: “\(EventKind.rangeStage(minutes: 15).phrase)” and similar short phrases.").font(.caption).foregroundStyle(.secondary)
-                Text("The overnight open is 21:00 New York time, when the US overnight session starts on NYSE Arca and Nasdaq. It stays silent until you turn its chime on.")
+                Text("The overnight open is 21:00 New York time, when the US overnight session starts on NYSE Arca and Nasdaq. Its chime and its spoken phrase are both off until you turn them on.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Window") {
