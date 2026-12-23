@@ -6,13 +6,28 @@ import Foundation
 /// hour, and every session boundary is on the hour or the half hour, so those candles
 /// are the same either way; only the hour differs.
 public enum HourlyAlignment: String, CaseIterable, Sendable {
-    /// From each session's start: 09:30, 10:30 … 15:30 in regular hours (the last one
-    /// half an hour long), and from 04:00, 16:00 and 21:00 outside them. Charts that show
-    /// regular hours only draw these.
-    case sessionOpen
-    /// On the clock hour all day: 09:00 … 10:00 … Charts that show extended hours draw
-    /// these, so one candle runs from 09:00 across the 09:30 open to 10:00.
+    /// On the clock hour all day: 09:00, 10:00 … Charts with extended hours, and futures
+    /// charts, draw these, so one candle runs from 09:00 across the 09:30 open to 10:00.
+    /// The default.
     case clockHour
+    /// From each stock session's start: 09:30, 10:30 … 15:30 in regular hours (the last
+    /// one half an hour long), and from 04:00, 16:00 and 21:00 outside them. Charts that
+    /// show regular hours only draw these.
+    case sessionOpen
+}
+
+/// When the candle runs, outside the US stock sessions.
+public enum CandleHours: String, CaseIterable, Sendable {
+    /// With the US stock sessions only (overnight, pre-market, regular, after-hours);
+    /// resting in between.
+    case stocks
+    /// Also while CME equity index futures trade (`FuturesHours`): on a normal week,
+    /// without a gap from Sunday 18:00 to Friday 20:00.
+    case stocksAndFutures
+    /// All the time: clock-aligned candles whenever neither market trades.
+    case always
+
+    public var includesFutures: Bool { self != .stocks }
 }
 
 /// The candle running now, worked out from the time alone: nothing is counted from
@@ -22,10 +37,19 @@ public struct LiveCandle: Equatable, Sendable {
     public enum State: Equatable, Sendable {
         /// A candle is running.
         case running
-        /// The US market is closed (the evening pause, the weekend, a holiday) and the
-        /// clock-aligned option is off: no candle. `resumes` is when the next session
-        /// opens and candles start again.
+        /// Nothing chosen trades now: no candle. `resumes` is when a candle starts again
+        /// (the next stock session, or the futures reopening when they are included).
         case resting(resumes: Date?)
+    }
+
+    /// Whose hours the running candle follows.
+    public enum Market: Equatable, Sendable {
+        /// A US stock session (`phase` says which).
+        case stocks
+        /// CME equity index futures, while the stock market is closed.
+        case futures
+        /// Neither market trades (`CandleHours.always`).
+        case clock
     }
 
     public let state: State
@@ -35,9 +59,11 @@ public struct LiveCandle: Equatable, Sendable {
     /// candle closes: a full timeframe after its start, or sooner where a session ends.
     public let start: Date?
     public let end: Date?
-    /// The session the candle belongs to: `.closed` for a clock-aligned candle while the
-    /// market is closed. For an hourly candle across the 09:30 open (`.clockHour`), the
-    /// session at its start (pre-market).
+    /// Whose hours the candle follows; nil while resting.
+    public let market: Market?
+    /// The US stock session the candle belongs to; `.closed` for a futures or clock
+    /// candle, and while resting. For an hourly candle across the 09:30 open
+    /// (`.clockHour`), the session at its start (pre-market).
     public let phase: SessionPhase
     /// How much of the candle has passed, 0 at its start to just under 1 at its end.
     public let fraction: Double
@@ -46,7 +72,7 @@ public struct LiveCandle: Equatable, Sendable {
 
     public var isRunning: Bool { state == .running }
     /// Shorter than the timeframe: cut short by a session boundary (an hourly candle
-    /// from 15:30 to 16:00, say).
+    /// from 15:30 to 16:00 from the open, say).
     public var isShort: Bool {
         guard let start, let end else { return false }
         return end.timeIntervalSince(start) < Double(minutes) * 60
@@ -56,41 +82,48 @@ public struct LiveCandle: Equatable, Sendable {
 public enum CandleClock {
     /// The candle at `now`.
     ///
-    /// Candles follow the four sessions of a trading day as the clock knows them:
-    /// overnight 21:00–04:00 (from 7 December 2026), pre-market 04:00–09:30, regular
-    /// 09:30–16:00 (13:00 on an early close), after-hours to 20:00 (17:00 on an early
-    /// close). Each session's candles count from its start, in New York time, so no
-    /// candle runs across a session boundary; the last of a session ends at the boundary.
-    /// The one exception is `HourlyAlignment.clockHour`, where hourly candles keep to the
-    /// clock hour and the 09:00 candle runs on across the 09:30 open.
-    ///
-    /// While the market is closed the result is `.resting`, unless `whileClosed` is on:
-    /// then candles keep running on the clock (5-minute candles at :00, :05 …, hourly on
-    /// the hour) until the next session starts.
+    /// 1. In a US stock session (overnight 21:00–04:00 from 7 December 2026, pre-market
+    ///    04:00–09:30, regular 09:30–16:00 or 13:00 on an early close, after-hours to 20:00
+    ///    or 17:00), candles count from the session's start, in New York time, and the
+    ///    last of a session ends at its boundary. Every boundary is on the hour or the
+    ///    half hour, so this is the clock grid for 1–30 minutes. Hourly candles keep to the
+    ///    clock hour (`.clockHour`, the 09:00 candle running across the open) or count
+    ///    from each session's start (`.sessionOpen`).
+    /// 2. Otherwise, with futures included, while CME equity index futures trade: clock-
+    ///    aligned candles (their week opens at 18:00, on the hour).
+    /// 3. Otherwise, with `.always`, clock-aligned candles.
+    /// 4. Otherwise `.resting`, with when a candle starts again.
     public static func candle(at now: Date, calendar: NYSECalendar, minutes: Int,
-                              hourly: HourlyAlignment = .sessionOpen, whileClosed: Bool = false) -> LiveCandle {
+                              hourly: HourlyAlignment = .clockHour, hours: CandleHours = .stocks) -> LiveCandle {
         let minutes = Candle.choices.contains(minutes) ? minutes : 5
         let step = Double(minutes) * 60
         if let s = calendar.tradingSession(at: now), let span = span(of: s, at: now, minutes: minutes, hourly: hourly) {
             return running(now: now, minutes: minutes, step: step, span: span)
         }
-        let resumes = nextSessionStart(after: now, calendar: calendar)
-        guard whileClosed else {
-            return LiveCandle(state: .resting(resumes: resumes), minutes: minutes, start: nil, end: nil,
-                              phase: .closed, fraction: 0, secondsLeft: 0)
+        let stocksResume = nextSessionStart(after: now, calendar: calendar)
+        if hours.includesFutures, FuturesHours.isOpen(at: now) {
+            let end = [FuturesHours.nextClose(after: now), stocksResume].compactMap { $0 }.min()!
+            let span = Span(start: .distantPast, end: end, anchor: hourAnchor(now), phase: .closed, market: .futures)
+            return running(now: now, minutes: minutes, step: step, span: span)
         }
-        // Closed: on the clock, up to the next session's start (always on the hour).
-        let closedSpan = Span(start: .distantPast, end: resumes ?? .distantFuture, anchor: hourAnchor(now), phase: .closed)
-        return running(now: now, minutes: minutes, step: step, span: closedSpan)
+        let futuresResume = hours.includesFutures ? FuturesHours.nextOpen(after: now) : nil
+        let resumes = [stocksResume, futuresResume].compactMap { $0 }.min()
+        if hours == .always {
+            let span = Span(start: .distantPast, end: resumes ?? .distantFuture, anchor: hourAnchor(now), phase: .closed, market: .clock)
+            return running(now: now, minutes: minutes, step: step, span: span)
+        }
+        return LiveCandle(state: .resting(resumes: resumes), minutes: minutes, start: nil, end: nil, market: nil,
+                          phase: .closed, fraction: 0, secondsLeft: 0)
     }
 
     /// A stretch of time whose candles count from `anchor` and are cut at `start` and `end`.
     struct Span {
         let start: Date, end: Date, anchor: Date
         let phase: SessionPhase
+        var market: LiveCandle.Market = .stocks
     }
 
-    /// The session holding `now` in `s`, with the anchor its candles count from.
+    /// The stock session holding `now` in `s`, with the anchor its candles count from.
     static func span(of s: SessionTimes, at now: Date, minutes: Int, hourly: HourlyAlignment) -> Span? {
         var parts: [(Date, Date, SessionPhase)] = []
         if let o = s.overnightOpen { parts.append((o, s.preMarketOpen, .overnight)) }
@@ -100,18 +133,13 @@ public enum CandleClock {
         guard minutes == 60, hourly == .clockHour else {
             return Span(start: start, end: end, anchor: start, phase: phase)
         }
-        // On the clock hour: the pre-market and regular sessions are one run, so the
-        // 09:00 candle crosses the open. Every other boundary is on the hour already.
+        // On the clock hour: the 09:00 candle runs across the open. Every other
+        // boundary is on the hour already.
         let anchor = hourAnchor(now)
-        switch phase {
-        case .preMarket, .regular:
-            let candleStart = anchor
-            let isCrossing = candleStart < s.open && candleStart.addingTimeInterval(3600) > s.open
-            if isCrossing { return Span(start: s.preMarketOpen, end: s.close, anchor: anchor, phase: .preMarket) }
-            return Span(start: start, end: end, anchor: anchor, phase: phase)
-        default:
-            return Span(start: start, end: end, anchor: anchor, phase: phase)
+        if phase == .preMarket || phase == .regular, anchor < s.open, anchor.addingTimeInterval(3600) > s.open {
+            return Span(start: s.preMarketOpen, end: s.close, anchor: anchor, phase: .preMarket)
         }
+        return Span(start: start, end: end, anchor: anchor, phase: phase)
     }
 
     static func running(now: Date, minutes: Int, step: TimeInterval, span: Span) -> LiveCandle {
@@ -120,7 +148,7 @@ public enum CandleClock {
         let end = min(span.anchor.addingTimeInterval((k + 1) * step), span.end)
         let length = end.timeIntervalSince(start)
         let done = now.timeIntervalSince(start)
-        return LiveCandle(state: .running, minutes: minutes, start: start, end: end, phase: span.phase,
+        return LiveCandle(state: .running, minutes: minutes, start: start, end: end, market: span.market, phase: span.phase,
                           fraction: length > 0 ? min(max(done / length, 0), 1) : 0,
                           secondsLeft: end.timeIntervalSince(now))
     }
@@ -132,8 +160,8 @@ public enum CandleClock {
         Date(timeIntervalSince1970: floor(date.timeIntervalSince1970 / 3600) * 3600)
     }
 
-    /// When the next session starts after `date` (21:00 for an overnight session, 04:00
-    /// before 7 December 2026).
+    /// When the next stock session starts after `date` (21:00 for an overnight session,
+    /// 04:00 before 7 December 2026).
     public static func nextSessionStart(after date: Date, calendar: NYSECalendar) -> Date? {
         var day = Day(date)
         for _ in 0..<31 {

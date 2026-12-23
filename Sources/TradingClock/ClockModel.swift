@@ -206,7 +206,7 @@ final class ClockModel {
         line = ClockLogic.sessionLine(at: now, calendar: calendar, options: options)
         candle = options.liveCandle
             ? CandleClock.candle(at: now, calendar: calendar, minutes: options.candleMinutes, hourly: options.hourly,
-                                 whileClosed: settings.liveCandleWhileClosed)
+                                 hours: settings.candleHours)
             : nil
         // The chips change on whole minutes (their times and minute countdowns), so they
         // are rebuilt once a minute, and at once when the calendar or the settings change.

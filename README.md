@@ -40,9 +40,9 @@ an eye on London and Tokyo beside the session line.
   boundary can replace the session name in Settings.
 - **Candle countdown.** From 10:00, once the opening range is done, the line counts
   to the next candle close: "5m closes in 2:13". Candles of 1, 2, 3, 5, 10, 15 or 30
-  minutes or an hour count from 09:30, and the last one ends at the close; hourly
-  candles can start on the clock hour instead, as on charts with extended hours. A
-  soft tick at each close is optional.
+  minutes count from 09:30, and the last one ends at the close. Hourly candles start
+  on the clock hour, as on charts with extended hours and futures charts, or from
+  09:30 if you choose. A soft tick at each close is optional.
 - **Heads-up.** Five minutes before the open, the close and the after-hours close,
   a soft double tick, and the line counts down: "Open in 4:59". Settings changes it
   to 1 or 10 minutes, or off, and can add one before the overnight open.

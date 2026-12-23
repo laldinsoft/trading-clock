@@ -27,10 +27,11 @@ final class AppSettings {
     var candleCountdown: Bool { didSet { d.set(candleCountdown, forKey: "candleCountdown") } }
     /// The live candle beside the clock. Off unless turned on.
     var liveCandle: Bool { didSet { d.set(liveCandle, forKey: "liveCandle") } }
-    /// The live candle keeps running on clock-aligned candles while the US market is
-    /// closed, instead of resting. Off unless turned on.
-    var liveCandleWhileClosed: Bool { didSet { d.set(liveCandleWhileClosed, forKey: "liveCandleWhileClosed") } }
-    /// Where hourly candles start, for the candle, the tick and the countdown.
+    /// When the live candle runs outside the US stock sessions: not at all, while CME
+    /// equity index futures trade (the default), or always.
+    var candleHours: CandleHours { didSet { d.set(candleHours.rawValue, forKey: "candleHours") } }
+    /// Where hourly candles start, for the candle, the tick and the countdown: on the
+    /// clock hour unless changed.
     var hourlyAlignment: HourlyAlignment { didSet { d.set(hourlyAlignment.rawValue, forKey: "hourlyAlignment") } }
     /// 0 = off; otherwise minutes of warning before the open, the close and the after-hours close.
     var headsUpMinutes: Int { didSet { d.set(headsUpMinutes, forKey: "headsUpMinutes") } }
@@ -106,8 +107,8 @@ final class AppSettings {
         (candleMinutes, candleTick) = Self.migrateCandle(d)
         candleCountdown = d.bool(forKey: "candleCountdown")
         liveCandle = d.bool(forKey: "liveCandle")
-        liveCandleWhileClosed = d.bool(forKey: "liveCandleWhileClosed")
-        hourlyAlignment = d.string(forKey: "hourlyAlignment").flatMap(HourlyAlignment.init(rawValue:)) ?? .sessionOpen
+        candleHours = d.string(forKey: "candleHours").flatMap(CandleHours.init(rawValue:)) ?? .stocksAndFutures
+        hourlyAlignment = d.string(forKey: "hourlyAlignment").flatMap(HourlyAlignment.init(rawValue:)) ?? .clockHour
         headsUpMinutes = HeadsUp.choices.contains(d.integer(forKey: "headsUpMinutes")) ? d.integer(forKey: "headsUpMinutes") : 0
         headsUpOvernight = d.bool(forKey: "headsUpOvernight")
         // Checked before anything uses them: bad records dropped, ids unique, at most 20.

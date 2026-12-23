@@ -11,8 +11,10 @@ final class LiveCandleTests: XCTestCase {
     /// Christmas Eve, an early close (13:00, after-hours to 17:00); Christmas Day is a holiday.
     let eve = Day(2026, 12, 24)
 
-    private func c(_ at: Date, _ m: Int = 5, hourly: HourlyAlignment = .sessionOpen, whileClosed: Bool = false) -> LiveCandle {
-        CandleClock.candle(at: at, calendar: cal, minutes: m, hourly: hourly, whileClosed: whileClosed)
+    /// Hourly from 09:30 unless a test says otherwise, so both alignments are pinned; the
+    /// app's default is the clock hour (`testTheDefaults`).
+    private func c(_ at: Date, _ m: Int = 5, hourly: HourlyAlignment = .sessionOpen, hours: CandleHours = .stocks) -> LiveCandle {
+        CandleClock.candle(at: at, calendar: cal, minutes: m, hourly: hourly, hours: hours)
     }
 
     private func assertCandle(_ x: LiveCandle, _ start: Date, _ end: Date, _ phase: SessionPhase,
@@ -138,10 +140,10 @@ final class LiveCandleTests: XCTestCase {
         XCTAssertEqual(pause.phase, .closed)
         assertResting(c(wed.at(hour: 20, minute: 59, second: 59)), resumes: wed.at(hour: 21, minute: 0))
         // Clock-aligned while closed: 20:00, 20:05 … then the overnight session's own.
-        assertCandle(c(t, whileClosed: true), t, wed.at(hour: 20, minute: 5), .closed)
-        assertCandle(c(wed.at(hour: 20, minute: 59, second: 59), whileClosed: true),
+        assertCandle(c(t, hours: .always), t, wed.at(hour: 20, minute: 5), .closed)
+        assertCandle(c(wed.at(hour: 20, minute: 59, second: 59), hours: .always),
                      wed.at(hour: 20, minute: 55), wed.at(hour: 21, minute: 0), .closed)
-        assertCandle(c(t, 60, whileClosed: true), t, wed.at(hour: 21, minute: 0), .closed)
+        assertCandle(c(t, 60, hours: .always), t, wed.at(hour: 21, minute: 0), .closed)
     }
 
     func testTheOvernightOpen() {
@@ -150,7 +152,7 @@ final class LiveCandleTests: XCTestCase {
         assertCandle(c(t), t, wed.at(hour: 21, minute: 5), .overnight)
         assertCandle(c(t, 60), t, wed.at(hour: 22, minute: 0), .overnight)
         assertCandle(c(t, 60, hourly: .clockHour), t, wed.at(hour: 22, minute: 0), .overnight)
-        assertCandle(c(t, 30, whileClosed: true), t, wed.at(hour: 21, minute: 30), .overnight)
+        assertCandle(c(t, 30, hours: .always), t, wed.at(hour: 21, minute: 30), .overnight)
         // It runs on past midnight.
         assertCandle(c(thu.at(hour: 0, minute: 2), 15), thu.at(hour: 0, minute: 0), thu.at(hour: 0, minute: 15), .overnight)
     }
@@ -178,8 +180,8 @@ final class LiveCandleTests: XCTestCase {
         }
         assertCandle(c(sundayOpen), sundayOpen, sun.at(hour: 21, minute: 5), .overnight)
         // While closed, the clock-aligned candles run all weekend.
-        assertCandle(c(sat.at(hour: 12, minute: 7), 10, whileClosed: true), sat.at(hour: 12, minute: 0), sat.at(hour: 12, minute: 10), .closed)
-        assertCandle(c(sundayOpen.addingTimeInterval(-1), 60, whileClosed: true), sun.at(hour: 20, minute: 0), sundayOpen, .closed)
+        assertCandle(c(sat.at(hour: 12, minute: 7), 10, hours: .always), sat.at(hour: 12, minute: 0), sat.at(hour: 12, minute: 10), .closed)
+        assertCandle(c(sundayOpen.addingTimeInterval(-1), 60, hours: .always), sun.at(hour: 20, minute: 0), sundayOpen, .closed)
     }
 
     func testAHolidayEvening() {
@@ -204,12 +206,12 @@ final class LiveCandleTests: XCTestCase {
         // Sunday 14 March 2027: 02:00 EST becomes 03:00 EDT. The market is closed; the
         // clock-aligned candles keep real lengths, and the week opens at 21:00 EDT.
         let sunday = Day(2027, 3, 14), monday = Day(2027, 3, 15)
-        let last = c(sunday.at(hour: 1, minute: 59, second: 59), whileClosed: true)
+        let last = c(sunday.at(hour: 1, minute: 59, second: 59), hours: .always)
         assertCandle(last, sunday.at(hour: 1, minute: 55), sunday.at(hour: 3, minute: 0), .closed)
         XCTAssertEqual(last.end!.timeIntervalSince(last.start!), 300)
-        let hour = c(sunday.at(hour: 1, minute: 30), 60, whileClosed: true)
+        let hour = c(sunday.at(hour: 1, minute: 30), 60, hours: .always)
         XCTAssertEqual(hour.end!.timeIntervalSince(hour.start!), 3600)
-        assertCandle(c(sunday.at(hour: 3, minute: 0), whileClosed: true), sunday.at(hour: 3, minute: 0), sunday.at(hour: 3, minute: 5), .closed)
+        assertCandle(c(sunday.at(hour: 3, minute: 0), hours: .always), sunday.at(hour: 3, minute: 0), sunday.at(hour: 3, minute: 5), .closed)
         assertResting(c(sunday.at(hour: 3, minute: 0)), resumes: sunday.at(hour: 21, minute: 0))
         assertCandle(c(sunday.at(hour: 21, minute: 0)), sunday.at(hour: 21, minute: 0), sunday.at(hour: 21, minute: 5), .overnight)
         // Monday's sessions are on New York time, the new offset.
@@ -229,11 +231,11 @@ final class LiveCandleTests: XCTestCase {
         XCTAssertEqual(NewYork.timeZone.secondsFromGMT(for: firstOne), -4 * 3600)
         XCTAssertEqual(NewYork.timeZone.secondsFromGMT(for: secondOne), -5 * 3600)
         XCTAssertEqual(NewYork.calendar.component(.hour, from: secondOne), 1)
-        let a = c(firstOne.addingTimeInterval(1800), 60, whileClosed: true)
-        let b = c(secondOne.addingTimeInterval(1800), 60, whileClosed: true)
+        let a = c(firstOne.addingTimeInterval(1800), 60, hours: .always)
+        let b = c(secondOne.addingTimeInterval(1800), 60, hours: .always)
         assertCandle(a, firstOne, secondOne, .closed)
         assertCandle(b, secondOne, secondOne.addingTimeInterval(3600), .closed)
-        assertCandle(c(secondOne.addingTimeInterval(-1), 15, whileClosed: true),
+        assertCandle(c(secondOne.addingTimeInterval(-1), 15, hours: .always),
                      secondOne.addingTimeInterval(-900), secondOne, .closed)
         assertCandle(c(sunday.at(hour: 21, minute: 0), 60), sunday.at(hour: 21, minute: 0), sunday.at(hour: 22, minute: 0), .overnight)
         let monday = Day(2027, 11, 8)
@@ -352,5 +354,167 @@ final class LiveCandleTests: XCTestCase {
         ticking.candleTick = true
         let five = wed.at(hour: 10, minute: 5)
         XCTAssertEqual(ClockLogic.firings(after: five.addingTimeInterval(-1), through: five, calendar: cal, options: ticking), [.candleTick])
+    }
+
+    // MARK: Addendum: the clock hour by default
+
+    func testTheDefaults() {
+        // Hourly on the clock hour, the stock sessions only, unless chosen otherwise.
+        let x = CandleClock.candle(at: wed.at(hour: 9, minute: 45), calendar: cal, minutes: 60)
+        assertCandle(x, wed.at(hour: 9, minute: 0), wed.at(hour: 10, minute: 0), .preMarket)
+        XCTAssertEqual(LineOptions().hourly, .clockHour)
+        XCTAssertEqual(CandleClock.candle(at: wed.at(hour: 20, minute: 30), calendar: cal, minutes: 5).state,
+                       .resting(resumes: wed.at(hour: 21, minute: 0)))
+    }
+
+    func testNineThirtyAtOneHour() {
+        let open = wed.at(hour: 9, minute: 30), nine = wed.at(hour: 9, minute: 0), ten = wed.at(hour: 10, minute: 0)
+        // On the clock hour: one candle 09:00–10:00, the same either side of the open.
+        for (t, left) in [(open.addingTimeInterval(-1), 1801.0), (open, 1800), (open.addingTimeInterval(1), 1799)] {
+            let x = c(t, 60, hourly: .clockHour)
+            assertCandle(x, nine, ten, .preMarket)
+            XCTAssertEqual(x.market, .stocks)
+            XCTAssertEqual(x.secondsLeft, left)
+            XCTAssertFalse(x.isShort)
+        }
+        // From 09:30: 09:00–09:30 ends at the open, 09:30–10:30 starts there.
+        assertCandle(c(open.addingTimeInterval(-1), 60), nine, open, .preMarket)
+        assertCandle(c(open, 60), open, wed.at(hour: 10, minute: 30), .regular)
+        assertCandle(c(open.addingTimeInterval(1), 60), open, wed.at(hour: 10, minute: 30), .regular)
+        // The tick and countdown follow the same choice: on the clock hour the first
+        // hourly close after the open is 10:00 (the range bell), from 09:30 it's 10:30.
+        let s = cal.session(on: wed)!
+        XCTAssertEqual(Candle.nextClose(after: open, session: s, minutes: 60, hourly: .clockHour), ten)
+        XCTAssertEqual(Candle.nextClose(after: open, session: s, minutes: 60, hourly: .sessionOpen), wed.at(hour: 10, minute: 30))
+    }
+
+    // MARK: Addendum: futures hours
+
+    private func f(_ at: Date, _ m: Int = 5, _ hours: CandleHours = .stocksAndFutures) -> LiveCandle {
+        c(at, m, hourly: .clockHour, hours: hours)
+    }
+
+    private func assertMarket(_ x: LiveCandle, _ market: LiveCandle.Market, _ start: Date, _ end: Date,
+                              file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(x.state, .running, file: file, line: line)
+        XCTAssertEqual(x.market, market, file: file, line: line)
+        XCTAssertEqual(x.start, start, "start", file: file, line: line)
+        XCTAssertEqual(x.end, end, "end", file: file, line: line)
+    }
+
+    func testTheFuturesWeek() {
+        // CME equity index futures: Sunday 18:00 to Friday 17:00 New York, a break 17:00–18:00.
+        XCTAssertFalse(FuturesHours.isOpen(at: sun.at(hour: 17, minute: 59, second: 59)))
+        XCTAssertTrue(FuturesHours.isOpen(at: sun.at(hour: 18, minute: 0)))
+        XCTAssertTrue(FuturesHours.isOpen(at: wed.at(hour: 16, minute: 59, second: 59)))
+        XCTAssertFalse(FuturesHours.isOpen(at: wed.at(hour: 17, minute: 0)))
+        XCTAssertFalse(FuturesHours.isOpen(at: wed.at(hour: 17, minute: 59, second: 59)))
+        XCTAssertTrue(FuturesHours.isOpen(at: wed.at(hour: 18, minute: 0)))
+        XCTAssertTrue(FuturesHours.isOpen(at: fri.at(hour: 16, minute: 59, second: 59)))
+        XCTAssertFalse(FuturesHours.isOpen(at: fri.at(hour: 17, minute: 0)))
+        XCTAssertFalse(FuturesHours.isOpen(at: sat.at(hour: 12, minute: 0)))
+        XCTAssertEqual(FuturesHours.nextOpen(after: fri.at(hour: 17, minute: 0)), sun.at(hour: 18, minute: 0))
+        XCTAssertEqual(FuturesHours.nextOpen(after: wed.at(hour: 17, minute: 0)), wed.at(hour: 18, minute: 0))
+        XCTAssertEqual(FuturesHours.nextClose(after: wed.at(hour: 18, minute: 0)), thu.at(hour: 17, minute: 0))
+        XCTAssertEqual(FuturesHours.nextClose(after: wed.at(hour: 9, minute: 0)), wed.at(hour: 17, minute: 0))
+    }
+
+    func testSundaySixPM() {
+        let six = sun.at(hour: 18, minute: 0), nine = sun.at(hour: 21, minute: 0)
+        assertResting(f(six.addingTimeInterval(-1)), resumes: six)
+        let x = f(six)
+        assertMarket(x, .futures, six, sun.at(hour: 18, minute: 5))
+        XCTAssertEqual(x.phase, .closed, "the stock market is still closed")
+        assertMarket(f(six, 60), .futures, six, sun.at(hour: 19, minute: 0))
+        assertMarket(f(nine.addingTimeInterval(-1)), .futures, sun.at(hour: 20, minute: 55), nine)
+        assertMarket(f(nine), .stocks, nine, sun.at(hour: 21, minute: 5))
+        // Stocks only: resting until 21:00.
+        assertResting(f(six, 5, .stocks), resumes: nine)
+        // Always: the clock before 18:00, then the futures.
+        assertMarket(f(six.addingTimeInterval(-1), 5, .always), .clock, sun.at(hour: 17, minute: 55), six)
+        assertMarket(f(six, 5, .always), .futures, six, sun.at(hour: 18, minute: 5))
+    }
+
+    func testWeekdaysFiveToSixPM() {
+        // The futures break falls inside after-hours, so the stock candle runs on.
+        for hours in CandleHours.allCases {
+            for t in [wed.at(hour: 17, minute: 0), wed.at(hour: 17, minute: 30), wed.at(hour: 17, minute: 59, second: 59)] {
+                let x = f(t, 5, hours)
+                XCTAssertEqual(x.market, .stocks, "\(hours)")
+                XCTAssertEqual(x.phase, .afterHours, "\(hours)")
+            }
+        }
+        assertMarket(f(wed.at(hour: 17, minute: 0), 60), .stocks, wed.at(hour: 17, minute: 0), wed.at(hour: 18, minute: 0))
+    }
+
+    func testWeekdaysEightToNinePM() {
+        let eight = wed.at(hour: 20, minute: 0), nine = wed.at(hour: 21, minute: 0)
+        assertMarket(f(eight.addingTimeInterval(-1)), .stocks, wed.at(hour: 19, minute: 55), eight)
+        assertMarket(f(eight), .futures, eight, wed.at(hour: 20, minute: 5))
+        assertMarket(f(eight, 60), .futures, eight, nine)
+        assertMarket(f(nine.addingTimeInterval(-1), 15), .futures, wed.at(hour: 20, minute: 45), nine)
+        assertMarket(f(nine), .stocks, nine, wed.at(hour: 21, minute: 5))
+        assertResting(f(eight, 5, .stocks), resumes: nine)
+        assertMarket(f(eight, 5, .always), .futures, eight, wed.at(hour: 20, minute: 5))
+    }
+
+    func testFridayFivePM() {
+        // Futures stop at 17:00; after-hours stocks run on to 20:00.
+        let five = fri.at(hour: 17, minute: 0)
+        for hours in CandleHours.allCases {
+            assertMarket(f(five.addingTimeInterval(-1), 5, hours), .stocks, fri.at(hour: 16, minute: 55), five)
+            assertMarket(f(five, 5, hours), .stocks, five, fri.at(hour: 17, minute: 5))
+        }
+    }
+
+    func testFridayEightPM() {
+        let eight = fri.at(hour: 20, minute: 0)
+        assertMarket(f(eight.addingTimeInterval(-1)), .stocks, fri.at(hour: 19, minute: 55), eight)
+        assertResting(f(eight), resumes: sun.at(hour: 18, minute: 0))
+        assertResting(f(sat.at(hour: 12, minute: 0)), resumes: sun.at(hour: 18, minute: 0))
+        assertResting(f(eight, 5, .stocks), resumes: sun.at(hour: 21, minute: 0))
+        assertMarket(f(eight, 5, .always), .clock, eight, fri.at(hour: 20, minute: 5))
+        assertMarket(f(sat.at(hour: 12, minute: 7), 10, .always), .clock, sat.at(hour: 12, minute: 0), sat.at(hour: 12, minute: 10))
+    }
+
+    func testNoGapFromSundaySixPMToFridayEightPM() {
+        // A normal week (13–18 December 2026): candle after candle, each starting where
+        // the last ended, for every timeframe.
+        let from = Day(2026, 12, 13).at(hour: 18, minute: 0), to = fri.at(hour: 20, minute: 0)
+        for m in Candle.choices {
+            var t = from, count = 0
+            while t < to {
+                let x = f(t, m)
+                XCTAssertEqual(x.state, .running, "\(m) at \(t)")
+                XCTAssertEqual(x.start, t, "\(m) at \(t)")
+                XCTAssertFalse(x.isShort, "\(m) at \(t): every boundary is on the hour")
+                t = x.end!
+                count += 1
+            }
+            XCTAssertEqual(t, to)
+            XCTAssertEqual(count, Int(to.timeIntervalSince(from)) / (m * 60), "\(m)")
+        }
+        assertResting(f(to), resumes: sun.at(hour: 18, minute: 0))
+    }
+
+    func testAHolidayFollowsTheNormalFuturesWeek() {
+        // CME sets each holiday's hours in its own notice; the app can't know them, so
+        // futures candles keep the normal week. Christmas 2026 (Friday 25 December):
+        let eveClose = eve.at(hour: 17, minute: 0), christmas = Day(2026, 12, 25), sunday = Day(2026, 12, 27)
+        // after the early close's after-hours, the usual 17:00–18:00 futures break…
+        assertResting(f(eveClose), resumes: eve.at(hour: 18, minute: 0))
+        // …then futures candles on the usual schedule, Christmas Day included, to 17:00;
+        assertMarket(f(eve.at(hour: 18, minute: 0)), .futures, eve.at(hour: 18, minute: 0), eve.at(hour: 18, minute: 5))
+        assertMarket(f(christmas.at(hour: 12, minute: 0), 60), .futures, christmas.at(hour: 12, minute: 0), christmas.at(hour: 13, minute: 0))
+        assertResting(f(christmas.at(hour: 17, minute: 0)), resumes: sunday.at(hour: 18, minute: 0))
+        // stocks only, it rests from the early close's 17:00 to Sunday 21:00.
+        assertResting(f(eveClose, 5, .stocks), resumes: sunday.at(hour: 21, minute: 0))
+        // MLK Day (Monday 18 January 2027): no stock session from Friday 20:00 to Monday
+        // 21:00; the futures week runs from Sunday 18:00 as usual.
+        let mlk = Day(2027, 1, 18)
+        assertMarket(f(mlk.at(hour: 11, minute: 0)), .futures, mlk.at(hour: 11, minute: 0), mlk.at(hour: 11, minute: 5))
+        assertResting(f(mlk.at(hour: 17, minute: 0)), resumes: mlk.at(hour: 18, minute: 0))
+        assertMarket(f(mlk.at(hour: 21, minute: 0)), .stocks, mlk.at(hour: 21, minute: 0), mlk.at(hour: 21, minute: 5))
+        assertResting(f(mlk.at(hour: 11, minute: 0), 5, .stocks), resumes: mlk.at(hour: 21, minute: 0))
     }
 }

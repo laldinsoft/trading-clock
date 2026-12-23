@@ -36,21 +36,25 @@ struct SettingsView: View {
                     ForEach(Candle.choices, id: \.self) { m in Text(m == 60 ? "1 hour" : "\(m) min").tag(m) }
                 }
                 Picker("Hourly candles start", selection: $settings.hourlyAlignment) {
-                    Text("At 09:30").tag(HourlyAlignment.sessionOpen)
                     Text("On the hour").tag(HourlyAlignment.clockHour)
+                    Text("At 09:30").tag(HourlyAlignment.sessionOpen)
                 }
                 .disabled(settings.candleMinutes != 60)
-                Text("At 09:30 matches charts of regular hours: 09:30, 10:30 and on to 15:30, the last one half an hour. On the hour matches charts that include extended hours: 09:00, 10:00 and so on, with the 09:00 candle running across the open. Shorter candles are the same either way.")
+                Text("On the hour matches charts with extended hours and futures charts: 09:00, 10:00 and so on, with the 09:00 candle running across the open. At 09:30 matches charts of regular hours only: 09:30, 10:30 and on to 15:30, the last one half an hour. Shorter candles are the same either way.")
                     .font(.caption).foregroundStyle(.secondary)
                 Toggle("Tick at each candle close", isOn: $settings.candleTick)
                 Toggle("Count down to the candle close", isOn: $settings.candleCountdown)
-                Text("The tick and the countdown are for regular hours only. Candles count from the 09:30 open, and the last one ends at the close. The countdown shows on the session line from 10:00, once the opening range is done.")
+                Text("The tick and the countdown are for regular hours only, from the 09:30 open to the close, on the same candles as above. The countdown shows on the session line from 10:00, once the opening range is done.")
                     .font(.caption).foregroundStyle(.secondary)
                 // The live candle's own on/off switch comes with its view (part 2); until
-                // then this option stays greyed out.
-                Toggle("Keep the candle running while the market is closed", isOn: $settings.liveCandleWhileClosed)
-                    .disabled(!settings.liveCandle)
-                Text("Off: the candle rests from the after-hours close until the next session opens, over weekends and on holidays. On: it keeps running on candles that start on the clock, so 5-minute candles start at :00, :05, :10 and so on.")
+                // then this choice stays greyed out.
+                Picker("Run the candle", selection: $settings.candleHours) {
+                    Text("With US stocks").tag(CandleHours.stocks)
+                    Text("With US stocks and futures").tag(CandleHours.stocksAndFutures)
+                    Text("Always").tag(CandleHours.always)
+                }
+                .disabled(!settings.liveCandle)
+                Text(CandleHoursText.caption)
                     .font(.caption).foregroundStyle(.secondary)
             }
             AlertsSection(settings: settings, sounds: model.sounds)
@@ -158,4 +162,9 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 480, height: 640)
     }
+}
+
+/// The caption under "Run the candle".
+enum CandleHoursText {
+    static let caption = "With US stocks: overnight, pre-market, regular hours and after-hours, resting in between. With futures: also while CME's equity index futures trade, Sunday 18:00 to Friday 17:00 with a break from 17:00 to 18:00, so on a normal week the candle runs from Sunday 18:00 to Friday 20:00. CME sets futures hours for each holiday separately and the clock doesn't know them, so on holidays it follows the usual futures week. Always: candles that start on the clock, whatever is open."
 }

@@ -147,7 +147,7 @@ public struct LineOptions: Equatable, Sendable {
 
     public init(headsUpMinutes: Int = 0, headsUpOvernight: Bool = false, candleMinutes: Int = 5, candleTick: Bool = false,
                 candleCountdown: Bool = false, showCountdown: Bool = false, alerts: [CustomAlert] = [],
-                liveCandle: Bool = false, hourly: HourlyAlignment = .sessionOpen) {
+                liveCandle: Bool = false, hourly: HourlyAlignment = .clockHour) {
         self.headsUpMinutes = headsUpMinutes; self.headsUpOvernight = headsUpOvernight
         self.candleMinutes = candleMinutes; self.candleTick = candleTick
         self.candleCountdown = candleCountdown; self.showCountdown = showCountdown; self.alerts = alerts
@@ -175,14 +175,14 @@ public enum Candle {
     /// Where regular-hours candles count from: the 09:30 open, or 09:00 for hourly
     /// candles on the clock hour (`HourlyAlignment.clockHour`). The same grid as
     /// `CandleClock.candle` in regular hours.
-    public static func anchor(_ s: SessionTimes, minutes: Int, hourly: HourlyAlignment = .sessionOpen) -> Date {
+    public static func anchor(_ s: SessionTimes, minutes: Int, hourly: HourlyAlignment = .clockHour) -> Date {
         minutes == 60 && hourly == .clockHour ? CandleClock.hourAnchor(s.open) : s.open
     }
 
     /// The next candle close strictly after `now` in regular hours; the last candle of
     /// the day ends at the close.
     public static func nextClose(after now: Date, session s: SessionTimes, minutes: Int,
-                                 hourly: HourlyAlignment = .sessionOpen) -> Date? {
+                                 hourly: HourlyAlignment = .clockHour) -> Date? {
         guard minutes > 0, now >= s.open, now < s.close else { return nil }
         let step = Double(minutes) * 60
         let a = anchor(s, minutes: minutes, hourly: hourly)

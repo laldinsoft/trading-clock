@@ -56,7 +56,7 @@ public enum ClockLogic {
     /// for hourly candles on the clock hour), strictly inside regular hours (the open and
     /// the close are bells of their own).
     public static func candleClose(after from: Date, through to: Date, calendar: NYSECalendar, minutes: Int,
-                                   hourly: HourlyAlignment = .sessionOpen) -> Date? {
+                                   hourly: HourlyAlignment = .clockHour) -> Date? {
         guard minutes > 0, let s = calendar.session(on: Day(to)) else { return nil }
         let step = Double(minutes) * 60
         let a = Candle.anchor(s, minutes: minutes, hourly: hourly)

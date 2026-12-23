@@ -70,28 +70,43 @@ final class CandleSettingTests: XCTestCase {
     func testTheLiveCandleIsOffByDefault() {
         let s = settings()
         XCTAssertFalse(s.liveCandle)
-        XCTAssertFalse(s.liveCandleWhileClosed)
-        XCTAssertEqual(s.hourlyAlignment, .sessionOpen)
+        XCTAssertEqual(s.candleHours, .stocksAndFutures)
+        XCTAssertEqual(s.hourlyAlignment, .clockHour)
         XCTAssertFalse(s.lineOptions.liveCandle)
+        XCTAssertEqual(s.lineOptions.hourly, .clockHour)
         XCTAssertTrue(s.candleCountdown, "the countdown's own default is unchanged")
     }
 
     func testTheLiveCandleSettingsAreSaved() {
         let s = settings()
         s.liveCandle = true
-        s.liveCandleWhileClosed = true
-        s.hourlyAlignment = .clockHour
+        s.candleHours = .always
+        s.hourlyAlignment = .sessionOpen
         let again = settings()
         XCTAssertTrue(again.liveCandle)
-        XCTAssertTrue(again.liveCandleWhileClosed)
-        XCTAssertEqual(again.hourlyAlignment, .clockHour)
+        XCTAssertEqual(again.candleHours, .always)
+        XCTAssertEqual(again.hourlyAlignment, .sessionOpen)
         XCTAssertTrue(again.lineOptions.liveCandle)
-        XCTAssertEqual(again.lineOptions.hourly, .clockHour)
+        XCTAssertEqual(again.lineOptions.hourly, .sessionOpen)
+        s.candleHours = .stocks
+        XCTAssertEqual(settings().candleHours, .stocks)
     }
 
-    func testAnUnknownHourlyAlignmentFallsBackToTheOpen() {
+    func testUnknownSavedValuesFallBackToTheDefaults() {
         d.set("halfPast", forKey: "hourlyAlignment")
-        XCTAssertEqual(settings().hourlyAlignment, .sessionOpen)
+        d.set("crypto", forKey: "candleHours")
+        XCTAssertEqual(settings().hourlyAlignment, .clockHour)
+        XCTAssertEqual(settings().candleHours, .stocksAndFutures)
+    }
+
+    /// Someone on 0.5.0 with an hourly tick or countdown: nothing saved says where hours
+    /// start, so they move to the clock hour (the CHANGELOG says so).
+    func testAnHourlyTickFromBeforeMovesToTheClockHour() {
+        d.set(60, forKey: "candleMinutes")
+        d.set(true, forKey: "candleTick")
+        let s = settings()
+        XCTAssertEqual(s.candleMinutes, 60)
+        XCTAssertEqual(s.lineOptions.hourly, .clockHour)
     }
 }
 
@@ -117,7 +132,7 @@ final class LiveCandleModelTests: XCTestCase {
 
     private func expected(_ m: ClockModel) -> LiveCandle {
         CandleClock.candle(at: m.now, calendar: m.calendar, minutes: m.settings.candleMinutes,
-                           hourly: m.settings.hourlyAlignment, whileClosed: m.settings.liveCandleWhileClosed)
+                           hourly: m.settings.hourlyAlignment, hours: m.settings.candleHours)
     }
 
     func testNoCandleWhileOff() {

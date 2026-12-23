@@ -186,16 +186,20 @@ final class FeaturesTests: XCTestCase {
 
     func testEveryTimeframe() {
         let t = wed.at(hour: 11, minute: 7, second: 30)  // 97.5 minutes after the open
-        let expect = [1: "1m closes in 0:30", 3: "3m closes in 1:30", 5: "5m closes in 2:30",
-                      15: "15m closes in 7:30", 30: "30m closes in 22:30", 60: "1h closes in 22:30"]
+        let expect = [1: "1m closes in 0:30", 2: "2m closes in 0:30", 3: "3m closes in 1:30", 5: "5m closes in 2:30",
+                      10: "10m closes in 2:30", 15: "15m closes in 7:30", 30: "30m closes in 22:30", 60: "1h closes in 52:30"]
         for (m, text) in expect {
             XCTAssertEqual(line(t, LineOptions(candleMinutes: m, candleCountdown: true)).text, text, "\(m)")
         }
+        // Hourly from 09:30 (the setting, and 0.5.0's only way): 11:30.
+        XCTAssertEqual(line(t, LineOptions(candleMinutes: 60, candleCountdown: true, hourly: .sessionOpen)).text,
+                       "1h closes in 22:30")
     }
 
     func testTheLastCandleEndsAtTheClose() {
-        // Hourly candles from 09:30: 15:30–16:00 is the last, half an hour long.
-        let o = LineOptions(candleMinutes: 60, candleCountdown: true)
+        // Hourly candles from 09:30: 15:30–16:00 is the last, half an hour long. (On the
+        // clock hour, the default, 15:00–16:00 ends at the close too.)
+        let o = LineOptions(candleMinutes: 60, candleCountdown: true, hourly: .sessionOpen)
         XCTAssertEqual(line(wed.at(hour: 15, minute: 40), o).text, "1h closes in 20:00")
         let fri = Day(2026, 11, 27)
         XCTAssertEqual(line(fri.at(hour: 12, minute: 58), LineOptions(candleMinutes: 5, candleCountdown: true)).text,
@@ -208,8 +212,11 @@ final class FeaturesTests: XCTestCase {
         XCTAssertEqual(fire(t.addingTimeInterval(-1), t, LineOptions(candleMinutes: 1, candleTick: true)), [.candleTick])
         XCTAssertEqual(fire(t.addingTimeInterval(-1), t, LineOptions(candleMinutes: 3, candleTick: true)), [.candleTick])
         XCTAssertEqual(fire(t.addingTimeInterval(-1), t, LineOptions(candleMinutes: 5, candleTick: true)), [])
-        let h = wed.at(hour: 11, minute: 30)
+        let h = wed.at(hour: 11, minute: 0), half = wed.at(hour: 11, minute: 30)
         XCTAssertEqual(fire(h.addingTimeInterval(-1), h, LineOptions(candleMinutes: 60, candleTick: true)), [.candleTick])
+        XCTAssertEqual(fire(half.addingTimeInterval(-1), half, LineOptions(candleMinutes: 60, candleTick: true)), [])
+        XCTAssertEqual(fire(half.addingTimeInterval(-1), half, LineOptions(candleMinutes: 60, candleTick: true, hourly: .sessionOpen)),
+                       [.candleTick])
         XCTAssertEqual(fire(t.addingTimeInterval(-1), t, LineOptions(candleMinutes: 1, candleTick: false)), [])
         XCTAssertEqual(Candle.label(60), "1h")
         XCTAssertEqual(Candle.label(30), "30m")
