@@ -17,6 +17,9 @@ final class ClockModel {
     /// 2:13", "CPI in 3:00"). Decided by `ClockLogic.sessionLine`.
     private(set) var line = SessionLine(lead: "", kind: .status)
     private(set) var nextBoundary: MarketEvent?
+    /// The live candle at `now`, worked out afresh on every tick (never counted from a
+    /// start); nil while it is switched off.
+    private(set) var candle: LiveCandle?
     private(set) var range: RangeProgress?
     /// The event that just fired; cleared a few seconds later so the view can flash it.
     private(set) var justFired: EventKind?
@@ -201,6 +204,10 @@ final class ClockModel {
         nextBoundary = calendar.nextBoundary(after: now)
         let options = settings.lineOptions
         line = ClockLogic.sessionLine(at: now, calendar: calendar, options: options)
+        candle = options.liveCandle
+            ? CandleClock.candle(at: now, calendar: calendar, minutes: options.candleMinutes, hourly: options.hourly,
+                                 whileClosed: settings.liveCandleWhileClosed)
+            : nil
         // The chips change on whole minutes (their times and minute countdowns), so they
         // are rebuilt once a minute, and at once when the calendar or the settings change.
         let minute = Int(floor(now.timeIntervalSince1970 / 60))

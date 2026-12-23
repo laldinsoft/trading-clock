@@ -46,21 +46,22 @@ public enum ClockLogic {
         }
         out += options.alerts.flatMap { a in a.times(after: from, through: now, calendar: calendar).map { _ in Firing.alert(a) } }
         if out.isEmpty, options.candleTick, options.candleMinutes > 0,
-           candleClose(after: from, through: now, calendar: calendar, minutes: options.candleMinutes) != nil {
+           candleClose(after: from, through: now, calendar: calendar, minutes: options.candleMinutes, hourly: options.hourly) != nil {
             out.append(.candleTick)
         }
         return out
     }
 
-    /// The latest candle close in `(from, to]`: every `minutes` from the open, strictly
-    /// inside regular hours (the open and the close are bells of their own).
-    public static func candleClose(after from: Date, through to: Date, calendar: NYSECalendar, minutes: Int) -> Date? {
+    /// The latest candle close in `(from, to]`: every `minutes` from the open (from 09:00
+    /// for hourly candles on the clock hour), strictly inside regular hours (the open and
+    /// the close are bells of their own).
+    public static func candleClose(after from: Date, through to: Date, calendar: NYSECalendar, minutes: Int,
+                                   hourly: HourlyAlignment = .sessionOpen) -> Date? {
         guard minutes > 0, let s = calendar.session(on: Day(to)) else { return nil }
         let step = Double(minutes) * 60
-        let k = floor(to.timeIntervalSince(s.open) / step)
-        guard k >= 1 else { return nil }
-        let t = s.open.addingTimeInterval(k * step)
-        return t > from && t <= to && t < s.close ? t : nil
+        let a = Candle.anchor(s, minutes: minutes, hourly: hourly)
+        let t = a.addingTimeInterval(floor(to.timeIntervalSince(a) / step) * step)
+        return t > s.open && t > from && t <= to && t < s.close ? t : nil
     }
 
     /// "Pre-market", "Open · Early close 13:00", "Closed · Thanksgiving Day".

@@ -18,12 +18,20 @@ final class AppSettings {
     var showInfoLine: Bool { didSet { d.set(showInfoLine, forKey: "showInfoLine") } }
     /// Countdown to the next boundary instead of the session name.
     var showCountdown: Bool { didSet { d.set(showCountdown, forKey: "showCountdown") } }
-    /// The candle timeframe in minutes (1, 3, 5, 15, 30 or 60).
+    /// The candle timeframe in minutes (`Candle.choices`: 1, 2, 3, 5, 10, 15, 30 or 60),
+    /// shared by the live candle, the tick and the countdown.
     var candleMinutes: Int { didSet { d.set(candleMinutes, forKey: "candleMinutes") } }
     /// A soft tick at each candle close during regular hours.
     var candleTick: Bool { didSet { d.set(candleTick, forKey: "candleTick") } }
     /// In regular hours, after the opening range, the line counts to the next candle close.
     var candleCountdown: Bool { didSet { d.set(candleCountdown, forKey: "candleCountdown") } }
+    /// The live candle beside the clock. Off unless turned on.
+    var liveCandle: Bool { didSet { d.set(liveCandle, forKey: "liveCandle") } }
+    /// The live candle keeps running on clock-aligned candles while the US market is
+    /// closed, instead of resting. Off unless turned on.
+    var liveCandleWhileClosed: Bool { didSet { d.set(liveCandleWhileClosed, forKey: "liveCandleWhileClosed") } }
+    /// Where hourly candles start, for the candle, the tick and the countdown.
+    var hourlyAlignment: HourlyAlignment { didSet { d.set(hourlyAlignment.rawValue, forKey: "hourlyAlignment") } }
     /// 0 = off; otherwise minutes of warning before the open, the close and the after-hours close.
     var headsUpMinutes: Int { didSet { d.set(headsUpMinutes, forKey: "headsUpMinutes") } }
     /// The heads-up also comes before the overnight open at 21:00. Off unless turned on.
@@ -97,6 +105,9 @@ final class AppSettings {
         showCountdown = d.bool(forKey: "showCountdown")
         (candleMinutes, candleTick) = Self.migrateCandle(d)
         candleCountdown = d.bool(forKey: "candleCountdown")
+        liveCandle = d.bool(forKey: "liveCandle")
+        liveCandleWhileClosed = d.bool(forKey: "liveCandleWhileClosed")
+        hourlyAlignment = d.string(forKey: "hourlyAlignment").flatMap(HourlyAlignment.init(rawValue:)) ?? .sessionOpen
         headsUpMinutes = HeadsUp.choices.contains(d.integer(forKey: "headsUpMinutes")) ? d.integer(forKey: "headsUpMinutes") : 0
         headsUpOvernight = d.bool(forKey: "headsUpOvernight")
         // Checked before anything uses them: bad records dropped, ids unique, at most 20.
@@ -128,7 +139,8 @@ final class AppSettings {
     /// What the clock's firing and line logic needs from here.
     var lineOptions: LineOptions {
         LineOptions(headsUpMinutes: headsUpMinutes, headsUpOvernight: headsUpOvernight, candleMinutes: candleMinutes,
-                    candleTick: candleTick, candleCountdown: candleCountdown, showCountdown: showCountdown, alerts: customAlerts)
+                    candleTick: candleTick, candleCountdown: candleCountdown, showCountdown: showCountdown, alerts: customAlerts,
+                    liveCandle: liveCandle, hourly: hourlyAlignment)
     }
 
     func shows(_ market: WorldMarket) -> Bool { !hiddenMarkets.contains(market.id) }

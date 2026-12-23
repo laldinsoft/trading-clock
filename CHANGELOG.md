@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **2- and 10-minute candles.** Settings ▸ Candles now offers 1, 2, 3, 5, 10, 15 and 30 minutes and an hour. One
+  choice sets the tick, the countdown and (coming next) the live candle. Your saved timeframe is kept.
+- **Hourly candles can start on the hour.** Settings ▸ Candles ▸ Hourly candles start: at 09:30 (as before, like
+  charts of regular hours: 09:30, 10:30 … 15:30) or on the hour (like charts that include extended hours: 09:00,
+  10:00 …). It moves the hourly tick and countdown too. Shorter candles are the same either way.
+
+### Under the hood
+
+- The live candle's timing, for the view that comes next: the candle running now, worked out afresh from the time
+  every second in the overnight, pre-market, regular and after-hours sessions, resting while the market is closed
+  or, if you choose, running on clock-aligned candles. Its switch arrives with the view; it is off until then.
+
 ## 0.5.0 — 2026-12-08
 
 ### New
