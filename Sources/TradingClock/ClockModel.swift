@@ -17,6 +17,27 @@ final class ClockModel {
     /// 2:13", "CPI in 3:00"). Decided by `ClockLogic.sessionLine`.
     private(set) var line = SessionLine(lead: "", kind: .status)
     private(set) var nextBoundary: MarketEvent?
+    /// The live candle at `now`, worked out afresh on every tick (never counted from a
+    /// start); nil while it is switched off.
+    private(set) var candle: LiveCandle?
+    /// The line for a panel too small for the time beside the candle: it carries the
+    /// candle's time left whenever the candle runs. Nil while the candle is off.
+    private(set) var candleLine: SessionLine?
+    /// Counts natural new candles (consecutive ticks across a candle's end), for the
+    /// glow; not after a timeframe change, wake, a simulation jump or resting.
+    private(set) var candleTurns = 0
+    /// Changes whenever the candle doesn't simply run on from the last tick; the view
+    /// doesn't animate the fill across a change.
+    private(set) var candleEpoch = 0
+    /// The candle at the last tick, and whether that tick ran straight on into this one.
+    @ObservationIgnored private var lastCandle: LiveCandle?
+    @ObservationIgnored private var candleContinuous = false
+    /// The wall and monotonic clocks at the last tick, to tell a natural tick from a
+    /// clock correction.
+    @ObservationIgnored private var lastTickWall: Date?
+    @ObservationIgnored private var lastTickUptime: TimeInterval?
+    /// CME equity index futures hours with the known holidays and the overrides file's.
+    private(set) var futures = FuturesCalendar.standard
     private(set) var range: RangeProgress?
     /// The event that just fired; cleared a few seconds later so the view can flash it.
     private(set) var justFired: EventKind?
@@ -28,7 +49,7 @@ final class ClockModel {
     var offset: TimeInterval = 0 {
         didSet {
             if offset == 0 { simulationEndsAt = nil }
-            cursor.reset(); lastChipMinute = nil; tick()
+            cursor.reset(); lastChipMinute = nil; candleContinuous = false; tick()
         }
     }
     var isSimulating: Bool { offset != 0 }
@@ -89,6 +110,7 @@ final class ClockModel {
         let file = CalendarOverridesFile.load()
         overridesStatus = file.status
         calendar = NYSECalendar(overrides: file.contents.nyse.merged(with: sync.remote))
+        futures = FuturesCalendar(overrides: file.contents.futures)
         let manual = file.contents.world
         worldMarkets = WorldMarket.Exchange.allCases.map { e in
             WorldMarket(e, overrides: (manual[e] ?? .init()).layered(over: worldSync.remote[e] ?? .init()))
@@ -103,7 +125,7 @@ final class ClockModel {
     /// The Mac is about to sleep: nothing rings until it has woken and ticked once.
     func systemWillSleep() { cursor.suspend() }
     /// The Mac woke: bells that fell while it slept stay silent (as in 0.3.0).
-    func systemDidWake() { cursor.resume() }
+    func systemDidWake() { cursor.resume(); candleContinuous = false }
 
     func start() {
         activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep],
@@ -178,8 +200,16 @@ final class ClockModel {
         }
     }
 
-    private func tick() {
-        let real = Date()
+    /// One tick of the clock. `real` and `uptime` are the wall clock and the monotonic
+    /// clock; tests pass their own to run consecutive ticks or a clock correction.
+    func tick(real: Date = Date(), uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        // A tick follows on naturally when the wall clock moved as far as the monotonic
+        // clock did, and soon: not after the Mac's clock was set or corrected (QA G1).
+        if let lw = lastTickWall, let lu = lastTickUptime {
+            let wall = real.timeIntervalSince(lw), mono = uptime - lu
+            if abs(wall - mono) > 0.5 || mono > 5 || mono < 0 { candleContinuous = false }
+        }
+        lastTickWall = real; lastTickUptime = uptime
         if let end = simulationEndsAt {
             if real >= end, tourTask == nil { stopSimulating(); return }
             simulationSecondsLeft = max(0, Int(end.timeIntervalSince(real).rounded(.up)))
@@ -200,7 +230,8 @@ final class ClockModel {
         range = session.flatMap { RangeProgress(open: $0.open, now: now) }
         nextBoundary = calendar.nextBoundary(after: now)
         let options = settings.lineOptions
-        line = ClockLogic.sessionLine(at: now, calendar: calendar, options: options)
+        line = ClockLogic.sessionLine(at: now, calendar: calendar, options: options, futures: futures)
+        updateCandle(now: now, options: options)
         // The chips change on whole minutes (their times and minute countdowns), so they
         // are rebuilt once a minute, and at once when the calendar or the settings change.
         let minute = Int(floor(now.timeIntervalSince1970 / 60))
@@ -225,6 +256,32 @@ final class ClockModel {
                 sounds.alert(a)
             }
         }
+    }
+
+    /// The candle, the small-panel line, and whether this tick turned a candle over.
+    private func updateCandle(now: Date, options: LineOptions) {
+        guard options.liveCandle else {
+            candle = nil; candleLine = nil; lastCandle = nil; candleContinuous = false
+            return
+        }
+        let c = CandleClock.candle(at: now, calendar: calendar, minutes: options.candleMinutes, hourly: options.hourly,
+                                   hours: options.candleHours, futures: futures)
+        var small = options
+        small.candleOnLine = true
+        candleLine = ClockLogic.sessionLine(at: now, calendar: calendar, options: small, futures: futures)
+        let natural = candleContinuous && lastCandle?.isRunning == true && c.isRunning && lastCandle?.minutes == c.minutes
+        if natural, let prev = lastCandle, let end = prev.end, c.start == end {
+            candleTurns += 1
+        }
+        // Anything but the same candle running on (a new candle, a timeframe change, a
+        // jump, wake, a clock correction, resting) starts a new epoch: the view never
+        // animates the fill across one (QA's motion note: 5 → 10 min keeps the start).
+        if !(natural && lastCandle?.start == c.start && lastCandle?.end == c.end) {
+            candleEpoch &+= 1
+        }
+        candle = c
+        lastCandle = c
+        candleContinuous = true
     }
 
     private func fire(_ kind: EventKind) {

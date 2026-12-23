@@ -79,9 +79,10 @@ final class SimulationTests: XCTestCase {
         XCTAssertEqual(model.phase, .closed)
         XCTAssertEqual(model.nextBoundary?.kind, .overnightOpen)
         XCTAssertEqual(NewYork.calendar.dateComponents([.hour, .minute], from: model.nextBoundary!.time), DateComponents(hour: 21, minute: 0))
-        // Sunday's pause is the weekend; a weeknight's counts down.
+        // Sunday's pause is the weekend; a weeknight's counts down. Only the lead: the
+        // notice depends on the real date (an early close tomorrow adds one).
         let sunday = Day(model.now).weekday == 1
-        XCTAssertEqual(model.line.text, sunday ? "Closed · Weekend" : "Overnight in 0:10")
+        XCTAssertEqual(model.line.lead, sunday ? "Closed" : "Overnight in 0:10")
         model.offset += 15
         XCTAssertEqual(model.phase, .overnight)
         model.stopSimulating()

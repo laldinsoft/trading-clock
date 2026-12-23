@@ -38,10 +38,19 @@ an eye on London and Tokyo beside the session line.
   through pre-market ("Pre-market · Early close 13:00"). On a small clock the note
   shortens ("Tmrw MLK Day") instead of the text shrinking. A countdown to the next
   boundary can replace the session name in Settings.
+- **Candle timer.** A small candle beside the clock fills as the current candle runs,
+  with its timeframe and the time left: "5 MIN" over "2:13". Candles of 1, 2, 3, 5,
+  10, 15 or 30 minutes keep to the clock, so a 5-minute candle closes at :05, :10,
+  :15 and so on. Hourly candles start on the hour, as on charts with extended hours
+  and on futures charts, or at 09:30 for charts of regular hours only. By default it
+  runs in US stock hours and CME equity index futures hours, and rests outside them;
+  it can follow stock hours alone, or run at all hours. It tracks time, not prices,
+  and needs no connection. Off until you turn it on in Settings ▸ Candles.
 - **Candle countdown.** From 10:00, once the opening range is done, the line counts
-  to the next candle close: "5m closes in 2:13". Candles of 1, 3, 5, 15 or 30 minutes
-  or an hour count from 09:30, and the last one ends at the close. A soft tick at
-  each close is optional.
+  to the next candle close: "5m closes in 2:13". A soft tick at each close is
+  optional. Both are for regular hours, on the same candles as the timer. With the
+  timer on, its time left shows beside the candle instead, or on the line when the
+  clock is small.
 - **Heads-up.** Five minutes before the open, the close and the after-hours close,
   a soft double tick, and the line counts down: "Open in 4:59". Settings changes it
   to 1 or 10 minutes, or off, and can add one before the overnight open.
@@ -56,6 +65,8 @@ an eye on London and Tokyo beside the session line.
 - **Calendar built in.** NYSE holidays and 13:00 early closes are computed from the
   exchange rules, so nothing needs updating each year. Unscheduled closures can be
   pulled from Polygon.io with a free key, or added by hand.
+  The candle timer also knows CME's futures holiday hours for the holidays listed in
+  this version; other days get the usual futures hours. More can be added by hand.
 - **Stays out of the way.** Never takes focus from the chart, optional click-through,
   adjustable opacity, on every Space. No Dock icon; a menu bar clock holds the menu.
 - **Private.** No account, no telemetry. The app goes online for three things only:
@@ -138,6 +149,17 @@ Optional layers sit on top of the rule-based calendars:
 
    ```json
    { "closed": [], "london": { "closed": ["2027-06-04"] }, "tokyo": { "earlyClose": ["2027-12-30"] } }
+   ```
+
+   CME equity index futures, for the candle timer, take them inside `"futures"`:
+   `closed` is a day with no trading (and no evening session before it),
+   `earlyClose` a halt at 13:00 New York time until 18:00, and `open` a normal day.
+   A date in the file replaces whatever the app has built in for that date. A date
+   in more than one list is read as the NYSE lists are: `open` beats `closed`, and
+   `earlyClose` applies to a day left open. Settings counts each date once.
+
+   ```json
+   { "closed": [], "futures": { "closed": ["2028-04-14"], "earlyClose": ["2028-01-17"] } }
    ```
 
 3. **Official UK and Japanese lists.** Settings ▸ World markets ▸ *Check official

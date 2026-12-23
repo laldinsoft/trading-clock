@@ -9,9 +9,12 @@ struct ClockView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let layout = Layout(size: geo.size, showInfo: settings.showInfoLine, showLocal: settings.showLocalTime, showSeconds: settings.showSeconds)
+            let layout = Layout(size: geo.size, showInfo: settings.showInfoLine, showLocal: settings.showLocalTime, showSeconds: settings.showSeconds,
+                                candle: model.candle != nil, candleMinutes: model.candle?.minutes ?? settings.candleMinutes)
             VStack(spacing: layout.gap) {
-                HStack(alignment: .center, spacing: layout.digit * 0.35) {
+                // With the candle off, the row is 0.5.0's, centred; with it on, everything sits
+                // on the digits' baseline and LOCAL keeps its centre.
+                HStack(alignment: layout.candle == .off ? .center : .digitBaseline, spacing: layout.digit * 0.35) {
                     Text(model.timeText)
                         .font(.system(size: layout.digit, weight: .medium, design: .default).monospacedDigit())
                         .foregroundStyle(digitColor)
@@ -19,7 +22,13 @@ struct ClockView: View {
                         .minimumScaleFactor(0.3)
                         .shadow(color: flashColor.opacity(model.justFired == nil ? 0 : 0.9), radius: layout.digit * 0.25)
                         .animation(.easeOut(duration: 0.6), value: model.justFired)
-                    if settings.showLocalTime { localTime(layout) }
+                        .alignmentGuide(.digitBaseline) { $0[.firstTextBaseline] }
+                    // With the candle stacked, LOCAL moves into the candle's column.
+                    if settings.showLocalTime, layout.candle != .stacked { localTime(layout).centredOnDigits(layout.digit) }
+                    if let candle = model.candle, layout.candle != .off {
+                        CandleBlock(candle: candle, slot: layout.candle, d: layout.digit, phase: model.phase,
+                                    localTime: model.localTimeText, simulating: model.isSimulating, turns: model.candleTurns, epoch: model.candleEpoch)
+                    }
                 }
                 if settings.showInfoLine {
                     infoLine(layout)
@@ -80,7 +89,9 @@ struct ClockView: View {
                 RangeBar(progress: range, height: layout.info)
             }
         } else {
-            SessionRow(line: model.line, phase: model.phase, chips: model.worldChips, layout: layout, badge: badge)
+            // On a panel too small for the time beside the candle, the line carries it.
+            let line = layout.candle == .glyphOnly ? (model.candleLine ?? model.line) : model.line
+            SessionRow(line: line, phase: model.phase, chips: model.worldChips, layout: layout, badge: badge)
         }
     }
 
@@ -94,6 +105,8 @@ struct ClockView: View {
         let lift: CGFloat
         /// The row floor is in force.
         let floored: Bool
+        /// Where the live candle goes, if it is on.
+        let candle: CandleSlot
 
         /// The phase word, the countdown lead and the chips; the gap between line and chips.
         var statusSize: CGFloat { max(10, info * 0.58) }
@@ -101,12 +114,49 @@ struct ClockView: View {
         var chipSize: CGFloat { max(9, info * 0.40) }
         var rowGap: CGFloat { max(8, info * 0.5) }
 
-        init(size: CGSize, showInfo: Bool, showLocal: Bool, showSeconds: Bool) {
-            // Width in ems the time needs: eight monospaced glyphs (six digits + two colons) and the local block.
-            let ems: CGFloat = (showSeconds ? 4.1 : 2.6) + (showLocal ? 1.1 : 0)
+        /// The live candle's place in the top row (designer's SPEC §1, with fable's change 1).
+        enum CandleSlot: Equatable {
+            case off
+            /// LOCAL on: candle, then one column with the candle's pair over LOCAL's.
+            case stacked
+            /// LOCAL off: candle, then its label over the time left.
+            case withText
+            /// Too small for the text: the candle alone; the time left goes on the row.
+            case glyphOnly
+
+        }
+
+        init(size: CGSize, showInfo: Bool, showLocal: Bool, showSeconds: Bool, candle: Bool = false, candleMinutes: Int = 5) {
+            guard candle else {
+                self.init(size: size, showInfo: showInfo, showLocal: showLocal, showSeconds: showSeconds, slot: .off, minutes: candleMinutes)
+                return
+            }
+            // With the text first; the candle alone when the row is floored, or (row off)
+            // when the text would be under 10 pt.
+            let first: CandleSlot = showLocal ? .stacked : .withText
+            let try1 = Layout(size: size, showInfo: showInfo, showLocal: showLocal, showSeconds: showSeconds, slot: first, minutes: candleMinutes)
+            let textSize = try1.digit * (first == .stacked ? 0.24 : 0.28)
+            if (showInfo && try1.floored) || (!showInfo && textSize < 10) {
+                self.init(size: size, showInfo: showInfo, showLocal: showLocal, showSeconds: showSeconds, slot: .glyphOnly, minutes: candleMinutes)
+            } else {
+                self = try1
+            }
+        }
+
+        private init(size: CGSize, showInfo: Bool, showLocal: Bool, showSeconds: Bool, slot: CandleSlot, minutes: Int) {
             let infoShare: CGFloat = showInfo ? 0.32 : 0
             let byHeight = size.height * 0.92 / (1.05 + infoShare)
-            let byWidth = (size.width - 24) / ems
+            let byWidth: CGFloat
+            if slot == .off {
+                // Width in ems the time needs: eight monospaced glyphs (six digits + two colons) and the local block.
+                let ems: CGFloat = (showSeconds ? 4.1 : 2.6) + (showLocal ? 1.1 : 0)
+                byWidth = (size.width - 24) / ems
+            } else {
+                // With the candle the row is measured from the fonts: the ems above run a
+                // little short of SwiftUI's widths, and an overflow makes it shrink the digits.
+                byWidth = CandleRowWidth.largestDigit(fitting: size.width - 24, seconds: showSeconds, local: showLocal,
+                                                      slot: slot, minutes: minutes)
+            }
             var d = max(12, min(byHeight, byWidth))
             var i = showInfo ? d * 0.28 : 0
             var g = showInfo ? d * 0.02 : 0
@@ -120,7 +170,7 @@ struct ClockView: View {
                 let spare = (size.height - (d * 1.19 + g + i)) / 2     // margin under the row when centred
                 up = max(0, 3 - spare)                                 // keep 3 pt under the row
             }
-            digit = d; info = i; gap = g; lift = up; floored = fl
+            digit = d; info = i; gap = g; lift = up; floored = fl; candle = slot
             padding = 12
         }
     }

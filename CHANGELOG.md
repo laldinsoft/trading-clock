@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **Candle timer.** A small candle beside the clock fills as the current candle runs, with its timeframe and the
+  time left ("5 MIN" over "2:13"). Its time left replaces the session line's candle countdown; on a small clock it
+  goes on the line itself ("5m closes in 2:13"). Candles keep to the clock, so a 5-minute candle closes at :05, :10,
+  :15 and so on. The timer tracks time, not prices, and needs no connection; like the bells, it follows the Mac's
+  clock. Off until you turn it on: Settings ▸ Candles ▸ Show a candle timer beside the clock.
+- **Stock hours, futures hours or all hours.** Settings ▸ Candles ▸ Runs during. US stock hours: overnight,
+  pre-market, regular and after-hours. US stock and futures hours, the default, adds CME's equity index futures,
+  Sunday 18:00 to Friday 17:00 New York time with a daily pause 17:00–18:00, so a normal week runs unbroken from
+  Sunday 18:00 to Friday 20:00. All hours: it never rests. Futures holiday hours are built in where this version
+  knows them; other days get the usual hours. More can be added in the overrides file, under "futures".
+- **2- and 10-minute candles.** Settings ▸ Candles now offers 1, 2, 3, 5, 10, 15 and 30 minutes and an hour. One
+  choice sets the timer, the tick and the countdown. Your saved timeframe is kept.
+
+### Changes
+
+- **Hourly candles now start on the hour,** as on charts with extended hours and on futures charts: 09:00, 10:00
+  and so on. **If you use the hourly tick or countdown, they move too:** the tick sounds at 11:00, 12:00 … 15:00
+  instead of 10:30, 11:30 … 15:30, and the countdown counts to the next hour. To keep them from 09:30, as on charts
+  of regular hours only, choose Settings ▸ Candles ▸ Hourly candles start ▸ At 09:30. Shorter timeframes don't
+  change.
+
 ## 0.5.0 — 2026-12-08
 
 ### New

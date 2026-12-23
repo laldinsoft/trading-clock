@@ -32,12 +32,32 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Candles") {
+                Toggle(CandleWords.switchTitle, isOn: $settings.liveCandle)
+                Text(CandleWords.switchCaption)
+                    .font(.caption).foregroundStyle(.secondary)
                 Picker("Timeframe", selection: $settings.candleMinutes) {
                     ForEach(Candle.choices, id: \.self) { m in Text(m == 60 ? "1 hour" : "\(m) min").tag(m) }
                 }
+                Picker("Hourly candles start", selection: $settings.hourlyAlignment) {
+                    Text("On the hour").tag(HourlyAlignment.clockHour)
+                    Text("At 09:30").tag(HourlyAlignment.sessionOpen)
+                }
+                .disabled(settings.candleMinutes != 60)
+                Text(CandleWords.hourlyCaption)
+                    .font(.caption).foregroundStyle(.secondary)
+                Picker("Runs during", selection: $settings.candleHours) {
+                    Text("US stock hours").tag(CandleHours.stocks)
+                    Text("US stock and futures hours").tag(CandleHours.stocksAndFutures)
+                    Text("All hours").tag(CandleHours.always)
+                }
+                .disabled(!settings.liveCandle)
+                Text(CandleWords.hoursCaption)
+                    .font(.caption).foregroundStyle(.secondary)
                 Toggle("Tick at each candle close", isOn: $settings.candleTick)
+                // With the timer on, it shows the time left itself (designer's SPEC §2).
                 Toggle("Count down to the candle close", isOn: $settings.candleCountdown)
-                Text("Regular hours only. Candles count from the 09:30 open, and the last one ends at the close. The countdown shows on the session line from 10:00, once the opening range is done.")
+                    .disabled(settings.liveCandle)
+                Text(CandleWords.tickCaption)
                     .font(.caption).foregroundStyle(.secondary)
             }
             AlertsSection(settings: settings, sounds: model.sounds)
@@ -145,4 +165,13 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 480, height: 640)
     }
+}
+
+/// Settings ▸ Candles, in the writer's words (23 Dec).
+enum CandleWords {
+    static let switchTitle = "Show a candle timer beside the clock"
+    static let switchCaption = "It fills as the current candle runs and counts down to its close. It tracks time, not prices."
+    static let hourlyCaption = "On the hour: 09:00, 10:00 and so on, as on charts with extended hours and on futures charts. At 09:30: 09:30, 10:30 and so on, as on charts of regular hours only; the last before the close is half an hour. Shorter timeframes are the same either way."
+    static let hoursCaption = "Stock hours: overnight, pre-market, regular and after-hours, resting in between. Futures hours add CME's equity index futures, Sunday 18:00 to Friday 17:00 with a daily pause 17:00–18:00, so a normal week runs unbroken from Sunday 18:00 to Friday 20:00. Futures holiday hours are built in where this version knows them; other days get the usual hours. Add or correct one in the overrides file under Calendar, under \"futures\". All hours: it never rests, open market or not."
+    static let tickCaption = "Regular hours only, on the candles above. The countdown shows on the session line from 10:00, once the opening range is done. With the candle timer on, the timer counts down instead."
 }
