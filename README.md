@@ -153,8 +153,10 @@ Optional layers sit on top of the rule-based calendars:
 
    CME equity index futures, for the candle timer, take them inside `"futures"`:
    `closed` is a day with no trading (and no evening session before it),
-   `earlyClose` a halt at 13:00 New York time until 18:00, and `open` drops a
-   holiday the app has built in:
+   `earlyClose` a halt at 13:00 New York time until 18:00, and `open` a normal day.
+   A date in the file replaces whatever the app has built in for that date. A date
+   in more than one list is read as the NYSE lists are: `open` beats `closed`, and
+   `earlyClose` applies to a day left open. Settings counts each date once.
 
    ```json
    { "closed": [], "futures": { "closed": ["2028-04-14"], "earlyClose": ["2028-01-17"] } }

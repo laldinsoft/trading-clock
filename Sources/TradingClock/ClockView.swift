@@ -27,7 +27,7 @@ struct ClockView: View {
                     if settings.showLocalTime, layout.candle != .stacked { localTime(layout).centredOnDigits(layout.digit) }
                     if let candle = model.candle, layout.candle != .off {
                         CandleBlock(candle: candle, slot: layout.candle, d: layout.digit, phase: model.phase,
-                                    localTime: model.localTimeText, simulating: model.isSimulating, turns: model.candleTurns)
+                                    localTime: model.localTimeText, simulating: model.isSimulating, turns: model.candleTurns, epoch: model.candleEpoch)
                     }
                 }
                 if settings.showInfoLine {

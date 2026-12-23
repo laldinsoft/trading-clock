@@ -26,9 +26,16 @@ final class ClockModel {
     /// Counts natural new candles (consecutive ticks across a candle's end), for the
     /// glow; not after a timeframe change, wake, a simulation jump or resting.
     private(set) var candleTurns = 0
+    /// Changes whenever the candle doesn't simply run on from the last tick; the view
+    /// doesn't animate the fill across a change.
+    private(set) var candleEpoch = 0
     /// The candle at the last tick, and whether that tick ran straight on into this one.
     @ObservationIgnored private var lastCandle: LiveCandle?
     @ObservationIgnored private var candleContinuous = false
+    /// The wall and monotonic clocks at the last tick, to tell a natural tick from a
+    /// clock correction.
+    @ObservationIgnored private var lastTickWall: Date?
+    @ObservationIgnored private var lastTickUptime: TimeInterval?
     /// CME equity index futures hours with the known holidays and the overrides file's.
     private(set) var futures = FuturesCalendar.standard
     private(set) var range: RangeProgress?
@@ -193,9 +200,16 @@ final class ClockModel {
         }
     }
 
-    /// One tick of the clock (internal so tests can run consecutive ticks).
-    func tick() {
-        let real = Date()
+    /// One tick of the clock. `real` and `uptime` are the wall clock and the monotonic
+    /// clock; tests pass their own to run consecutive ticks or a clock correction.
+    func tick(real: Date = Date(), uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        // A tick follows on naturally when the wall clock moved as far as the monotonic
+        // clock did, and soon: not after the Mac's clock was set or corrected (QA G1).
+        if let lw = lastTickWall, let lu = lastTickUptime {
+            let wall = real.timeIntervalSince(lw), mono = uptime - lu
+            if abs(wall - mono) > 0.5 || mono > 5 || mono < 0 { candleContinuous = false }
+        }
+        lastTickWall = real; lastTickUptime = uptime
         if let end = simulationEndsAt {
             if real >= end, tourTask == nil { stopSimulating(); return }
             simulationSecondsLeft = max(0, Int(end.timeIntervalSince(real).rounded(.up)))
@@ -255,9 +269,15 @@ final class ClockModel {
         var small = options
         small.candleOnLine = true
         candleLine = ClockLogic.sessionLine(at: now, calendar: calendar, options: small, futures: futures)
-        if candleContinuous, let prev = lastCandle, prev.isRunning, c.isRunning,
-           prev.minutes == c.minutes, let end = prev.end, c.start == end {
+        let natural = candleContinuous && lastCandle?.isRunning == true && c.isRunning && lastCandle?.minutes == c.minutes
+        if natural, let prev = lastCandle, let end = prev.end, c.start == end {
             candleTurns += 1
+        }
+        // Anything but the same candle running on (a new candle, a timeframe change, a
+        // jump, wake, a clock correction, resting) starts a new epoch: the view never
+        // animates the fill across one (QA's motion note: 5 → 10 min keeps the start).
+        if !(natural && lastCandle?.start == c.start && lastCandle?.end == c.end) {
+            candleEpoch &+= 1
         }
         candle = c
         lastCandle = c

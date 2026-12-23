@@ -61,7 +61,8 @@ final class OverridesFileTests: XCTestCase {
             XCTAssertEqual(($0 as? OverridesFile.Failure)?.errorDescription, "\"closed\" should be a list of dates like \"2026-12-24\".")
         }
         XCTAssertThrowsError(try OverridesFile.parse(Data("[]".utf8))) {
-            XCTAssertEqual(($0 as? OverridesFile.Failure)?.errorDescription, "the top level should be an object.")
+            XCTAssertEqual(($0 as? OverridesFile.Failure)?.errorDescription,
+                           "the top level should be an object, like {\"closed\": [\"2026-12-24\"]}.")
         }
     }
 

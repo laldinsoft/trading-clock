@@ -185,6 +185,76 @@ final class CandleViewTests: XCTestCase {
         XCTAssertEqual(model.candleTurns, before + 1)
     }
 
+    // MARK: QA round 1: discontinuities
+
+    private func tickingModel(_ suite: String) -> (ClockModel, AppSettings, UserDefaults) {
+        let d = UserDefaults(suiteName: suite)!
+        d.removePersistentDomain(forName: suite)
+        let s = AppSettings(defaults: d, secret: MemorySecret())
+        s.liveCandle = true
+        s.candleMinutes = 5
+        s.muted = true
+        return (ClockModel(settings: s), s, d)
+    }
+
+    /// G1: a forward clock correction (the wall clock moves five minutes while one second
+    /// passes) is not a natural new candle: no glow, and the fill doesn't animate.
+    func testAClockCorrectionDoesNotGlow() {
+        let (m, _, d) = tickingModel("com.laldinsoft.trading-clock.tests.g1")
+        defer { d.removePersistentDomain(forName: "com.laldinsoft.trading-clock.tests.g1") }
+        let t = Day(2026, 12, 23).at(hour: 11, minute: 1)
+        let u: TimeInterval = 1000
+        m.tick(real: t, uptime: u)
+        m.tick(real: t.addingTimeInterval(1), uptime: u + 1)
+        let turns = m.candleTurns, epoch = m.candleEpoch
+        // 11:01:01 → 11:06:01 in one second of uptime.
+        m.tick(real: t.addingTimeInterval(301), uptime: u + 2)
+        XCTAssertEqual(m.candle?.secondsLeft, 239)
+        XCTAssertEqual(m.candleTurns, turns, "no glow after a clock correction")
+        XCTAssertNotEqual(m.candleEpoch, epoch, "no fill animation across it either")
+        // Backwards too.
+        m.tick(real: t, uptime: u + 3)
+        XCTAssertEqual(m.candleTurns, turns)
+        // A natural turn still glows once: 11:04:59 → 11:05:00, a second of each.
+        m.tick(real: Day(2026, 12, 23).at(hour: 11, minute: 4, second: 59), uptime: u + 4)
+        m.tick(real: Day(2026, 12, 23).at(hour: 11, minute: 5), uptime: u + 5)
+        XCTAssertEqual(m.candleTurns, turns + 1)
+    }
+
+    /// QA's motion note: the fill only animates while the same candle runs on. A new
+    /// candle, a timeframe change with a shared start (5 → 10 min at 11:14 keeps 11:10),
+    /// a jump or a clock correction each start a new epoch.
+    func testTheFillOnlyAnimatesWhileTheSameCandleRunsOn() {
+        let (m, s, d) = tickingModel("com.laldinsoft.trading-clock.tests.epoch")
+        defer { d.removePersistentDomain(forName: "com.laldinsoft.trading-clock.tests.epoch") }
+        let t = Day(2026, 12, 23).at(hour: 11, minute: 13, second: 58)
+        var u: TimeInterval = 5000
+        m.tick(real: t, uptime: u); u += 1
+        m.tick(real: t.addingTimeInterval(1), uptime: u); u += 1
+        var epoch = m.candleEpoch
+        m.tick(real: t.addingTimeInterval(2), uptime: u); u += 1   // 11:14:00, same candle
+        XCTAssertEqual(m.candleEpoch, epoch, "the same candle running on animates")
+        s.candleMinutes = 10
+        m.tick(real: t.addingTimeInterval(3), uptime: u); u += 1   // 11:14:01, now 11:10–11:20
+        XCTAssertEqual(m.candle?.start, Day(2026, 12, 23).at(hour: 11, minute: 10))
+        XCTAssertNotEqual(m.candleEpoch, epoch, "a timeframe change with the same start doesn't animate")
+        epoch = m.candleEpoch
+        m.tick(real: t.addingTimeInterval(4), uptime: u); u += 1
+        XCTAssertEqual(m.candleEpoch, epoch)
+        // A new candle (11:19:59 → 11:20:00) is a new epoch too, and glows.
+        let turns = m.candleTurns
+        m.tick(real: Day(2026, 12, 23).at(hour: 11, minute: 19, second: 59), uptime: u); u += 1
+        epoch = m.candleEpoch
+        m.tick(real: Day(2026, 12, 23).at(hour: 11, minute: 20), uptime: u); u += 1
+        XCTAssertNotEqual(m.candleEpoch, epoch)
+        XCTAssertEqual(m.candleTurns, turns + 1)
+        // A simulation jump.
+        epoch = m.candleEpoch
+        m.offset = 3600
+        XCTAssertNotEqual(m.candleEpoch, epoch)
+        m.stopSimulating()
+    }
+
     // MARK: Words
 
     func testTheAccessibilityText() {

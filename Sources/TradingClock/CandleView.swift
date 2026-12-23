@@ -18,6 +18,8 @@ struct CandleBlock: View {
     let simulating: Bool
     /// Bumped by the model at each natural new candle.
     let turns: Int
+    /// The model's `candleEpoch`: the fill doesn't animate across a change.
+    var epoch: Int = 0
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var glowing = false
@@ -63,7 +65,7 @@ struct CandleBlock: View {
     }
 
     private var glyph: some View {
-        CandleGlyph(fraction: candle.fraction, start: candle.start, look: look, grey: phase == .closed,
+        CandleGlyph(fraction: candle.fraction, epoch: epoch, look: look, grey: phase == .closed,
                     ink: Theme.digits(for: phase), d: d, glowing: glowing, animates: !reduceMotion)
             .frame(height: DigitMetrics.capHeight(d))
             .accessibilityElement()
@@ -228,8 +230,9 @@ struct CandleGlyph: View {
     enum Look { case running, lastSeconds, resting }
 
     let fraction: Double
-    /// The candle's start: a new one doesn't animate the fill down.
-    let start: Date?
+    /// Changes at any discontinuity (a new candle, a timeframe change, a jump, a clock
+    /// correction): the fill moves at once then, never draining on screen.
+    let epoch: Int
     let look: Look
     /// Running while the stock market is closed (futures or all hours): solid grey.
     let grey: Bool
@@ -278,7 +281,7 @@ struct CandleGlyph: View {
                 RoundedRectangle(cornerRadius: min(g.radius, h / 2), style: .continuous)
                     .fill(fillColor)
                     .frame(height: h)
-                    .transaction(value: start) { $0.animation = nil }   // a new candle never drains on screen
+                    .transaction(value: epoch) { $0.animation = nil }   // no animation across a discontinuity
                     .animation(animates ? .linear(duration: 1) : nil, value: fraction)
                 shape
                     .strokeBorder(outlineColor, lineWidth: g.line)

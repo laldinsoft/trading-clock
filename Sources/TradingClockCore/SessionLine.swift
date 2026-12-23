@@ -378,7 +378,8 @@ extension ClockLogic {
             let c = CandleClock.candle(at: now, calendar: calendar, minutes: options.candleMinutes,
                                        hourly: options.hourly, hours: options.candleHours, futures: futures)
             if options.candleOnLine, c.isRunning {
-                let lead = "\(Candle.label(c.minutes)) closes in \(Countdown.format(c.secondsLeft))"
+                // The candle's own format ("60:00", not "1:00:00"), as beside the candle.
+                let lead = "\(Candle.label(c.minutes)) closes in \(CandleText.timeLeft(c.secondsLeft))"
                 return SessionLine(lead: lead, kind: .countdown, notice: ahead)
             }
         } else if options.candleCountdown, options.candleMinutes > 0, phase == .regular, let s = session,

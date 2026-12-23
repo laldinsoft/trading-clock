@@ -86,22 +86,46 @@ public struct FuturesCalendar: Sendable {
     /// Closed spans beyond the weekly schedule, sorted by start.
     let closures: [(start: Date, end: Date)]
 
-    /// `known`, changed by the overrides file's `"futures"` lists: `closed` adds a shut
-    /// day, `earlyClose` a halt at 13:00 (CME's usual noon Chicago time), and `open`
-    /// drops the table's entries for that day.
+    /// `known`, with the overrides file's `"futures"` lists on top. Any date the file
+    /// lists replaces the table's row for that date, decided as the NYSE lists are:
+    /// - `open` (and not `earlyClose`): a normal day;
+    /// - `closed` (and not `open`): shut;
+    /// - `earlyClose` (and not `closed` without `open`): a halt at 13:00 until 18:00 (CME's
+    ///   usual noon Chicago time);
+    /// so `open` beats `closed`, and `earlyClose` applies to any day left open.
     public init(entries: [Entry] = FuturesCalendar.known, overrides: NYSECalendar.Overrides = .init()) {
-        let o = overrides.normalized().overrides
-        let reopened = Set(o.open.compactMap(Day.init(iso:)))
-        var list = entries.filter { !reopened.contains($0.day) }
-        list += o.closed.compactMap(Day.init(iso:)).map { Entry($0, .shut, "Closed (overrides file)") }
-        list += o.earlyClose.compactMap(Day.init(iso:)).map { Entry($0, .halt(hour: 13, minute: 0), "Early halt (overrides file)") }
-        self.entries = list.sorted { $0.day < $1.day }
+        self.entries = Self.merge(entries, overrides)
         closures = self.entries.map { e in
             switch e.change {
             case .shut: return (e.day.adding(days: -1).at(hour: 17, minute: 0), e.day.at(hour: 18, minute: 0))
             case .halt(let h, let m): return (e.day.at(hour: h, minute: m), e.day.at(hour: 18, minute: 0))
             }
         }.sorted { $0.start < $1.start }
+    }
+
+    /// The table with the file's dates replacing its rows, one row per date at most.
+    static func merge(_ table: [Entry], _ overrides: NYSECalendar.Overrides) -> [Entry] {
+        let o = overrides.normalized().overrides
+        let open = Set(o.open.compactMap(Day.init(iso:))), closed = Set(o.closed.compactMap(Day.init(iso:)))
+        let early = Set(o.earlyClose.compactMap(Day.init(iso:)))
+        let fileDays = open.union(closed).union(early)
+        var list = table.filter { !fileDays.contains($0.day) }
+        for day in fileDays {
+            if closed.contains(day), !open.contains(day) {
+                list.append(Entry(day, .shut, "Closed (overrides file)"))
+            } else if early.contains(day) {
+                list.append(Entry(day, .halt(hour: 13, minute: 0), "Early halt (overrides file)"))
+            }
+            // Otherwise open: a normal day, no row.
+        }
+        return list.sorted { $0.day < $1.day }
+    }
+
+    /// The table rows the file replaces, for Settings and the tests.
+    public static func replaced(by overrides: NYSECalendar.Overrides, in table: [Entry] = known) -> [Entry] {
+        let o = overrides.normalized().overrides
+        let days = Set((o.open + o.closed + o.earlyClose).compactMap(Day.init(iso:)))
+        return table.filter { days.contains($0.day) }
     }
 
     /// Trading at `date`?

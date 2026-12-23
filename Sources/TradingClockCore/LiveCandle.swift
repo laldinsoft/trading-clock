@@ -113,10 +113,14 @@ public enum CandleClock {
     ///    half hour, so this is the clock grid for 1–30 minutes. Hourly candles keep to the
     ///    clock hour (`.clockHour`, the 09:00 candle running across the open) or count
     ///    from each session's start (`.sessionOpen`).
-    /// 2. Otherwise, with futures included, while CME equity index futures trade: clock-
-    ///    aligned candles (their week opens at 18:00, on the hour).
-    /// 3. Otherwise, with `.always`, clock-aligned candles.
+    /// 2. Otherwise, with `.always`, one unbroken run of clock-aligned candles until the
+    ///    next stock session, labelled futures while they trade.
+    /// 3. Otherwise, with `.stocksAndFutures`, while CME equity index futures trade:
+    ///    clock-aligned candles (their week opens at 18:00, on the hour), the last cut
+    ///    short by a halt (13:15 on some holidays).
     /// 4. Otherwise `.resting`, with when a candle starts again.
+    ///
+    /// In every mode consecutive candles are the same or adjoining; none overlap.
     public static func candle(at now: Date, calendar: NYSECalendar, minutes: Int,
                               hourly: HourlyAlignment = .clockHour, hours: CandleHours = .stocks,
                               futures: FuturesCalendar = .standard) -> LiveCandle {
@@ -126,17 +130,23 @@ public enum CandleClock {
             return running(now: now, minutes: minutes, step: step, span: span)
         }
         let stocksResume = nextSessionStart(after: now, calendar: calendar)
-        if hours.includesFutures, futures.isOpen(at: now) {
+        let futuresOpen = hours.includesFutures && futures.isOpen(at: now)
+        if hours == .always {
+            // One unbroken clock grid until the stocks' next session: a futures halt off
+            // the grid (13:15) must not cut a candle that the clock then restarts on its
+            // grid, counting part of it twice (QA T1). The market only labels the candle.
+            let span = Span(start: .distantPast, end: stocksResume ?? .distantFuture, anchor: hourAnchor(now), phase: .closed,
+                            market: futuresOpen ? .futures : .clock)
+            return running(now: now, minutes: minutes, step: step, span: span)
+        }
+        if futuresOpen {
+            // Stocks and futures: the real halt ends the candle, then it rests.
             let end = [futures.nextClose(after: now), stocksResume].compactMap { $0 }.min()!
             let span = Span(start: .distantPast, end: end, anchor: hourAnchor(now), phase: .closed, market: .futures)
             return running(now: now, minutes: minutes, step: step, span: span)
         }
         let futuresResume = hours.includesFutures ? futures.nextOpen(after: now) : nil
         let resumes = [stocksResume, futuresResume].compactMap { $0 }.min()
-        if hours == .always {
-            let span = Span(start: .distantPast, end: resumes ?? .distantFuture, anchor: hourAnchor(now), phase: .closed, market: .clock)
-            return running(now: now, minutes: minutes, step: step, span: span)
-        }
         return LiveCandle(state: .resting(resumes: resumes), minutes: minutes, start: nil, end: nil, market: nil,
                           phase: .closed, fraction: 0, secondsLeft: 0)
     }

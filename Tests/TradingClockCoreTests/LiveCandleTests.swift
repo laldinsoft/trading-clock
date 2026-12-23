@@ -650,4 +650,148 @@ final class LiveCandleTests: XCTestCase {
         XCTAssertEqual(smallLine(wed.at(hour: 11, minute: 7, second: 30), onLine: false), "Open")
         XCTAssertEqual(smallLine(wed.at(hour: 20, minute: 32, second: 40), onLine: false), "Overnight in 27:20")
     }
+
+    // MARK: QA round 1
+
+    /// T1: with the stock market closed by the overrides file, the futures halt at 13:15
+    /// fell inside an "All hours" clock candle, which was cut and then restarted on the
+    /// grid, counting part of it twice.
+    func testAllHoursKeepsOneCandleAcrossAFuturesHalt() throws {
+        // Thursday 24 Dec 2026 and Friday 26 Nov 2027 both resume on the Sunday at 18:00.
+        for (day, sunday) in [(eve, Day(2026, 12, 27)), (Day(2027, 11, 26), Day(2027, 11, 28))] {
+            let shut = NYSECalendar(overrides: .init(closed: [day.description]))
+            let halt = day.at(hour: 13, minute: 15)
+            for hourly in HourlyAlignment.allCases {
+                for m in Candle.choices {
+                    let candle = { (t: Date, h: CandleHours) in
+                        CandleClock.candle(at: t, calendar: shut, minutes: m, hourly: hourly, hours: h)
+                    }
+                    let a = candle(halt.addingTimeInterval(-1), .always), b = candle(halt, .always)
+                    let label = "\(day) \(m)m \(hourly)"
+                    XCTAssertTrue(a.end == b.start || (a.start == b.start && a.end == b.end), "\(label): \(a) then \(b)")
+                    // One unbroken clock grid: the candle holding 13:15 is the plain clock candle.
+                    let step = Double(m) * 60
+                    XCTAssertEqual(b.start?.timeIntervalSince1970, floor(halt.timeIntervalSince1970 / step) * step, label)
+                    XCTAssertFalse(b.isShort, label)
+                    // Stocks and futures keep the real halt: the candle ends at 13:15, then rests.
+                    let f = candle(halt.addingTimeInterval(-1), .stocksAndFutures)
+                    XCTAssertEqual(f.end, halt, label)
+                    XCTAssertEqual(candle(halt, .stocksAndFutures).state, .resting(resumes: sunday.at(hour: 18, minute: 0)), label)
+                }
+                // The hour from QA's report: 13:00–14:00 stays 13:00–14:00 at 13:15.
+                let h = CandleClock.candle(at: halt, calendar: shut, minutes: 60, hourly: hourly, hours: .always)
+                XCTAssertEqual(h.start, day.at(hour: 13, minute: 0))
+                XCTAssertEqual(h.end, day.at(hour: 14, minute: 0))
+            }
+        }
+    }
+
+    /// The general rule: walking candle to candle, in every mode, with overrides loaded,
+    /// each candle starts where the last ended (or after a rest) and every moment inside
+    /// it gives the same candle; none overlap.
+    func testConsecutiveCandlesNeverOverlap() throws {
+        let files = [
+            #"{}"#,
+            #"{"closed": ["2026-12-24"]}"#,
+            #"{"closed": ["2026-12-24", "2026-12-28"], "earlyClose": ["2026-12-30"]}"#,
+            #"{"futures": {"earlyClose": ["2026-12-28", "2026-12-25"], "open": ["2026-12-24"]}}"#,
+            #"{"closed": ["2026-12-29"], "futures": {"closed": ["2026-12-29"], "earlyClose": ["2026-12-30"]}}"#,
+        ]
+        let from = Day(2026, 12, 23).at(hour: 12, minute: 0), to = Day(2027, 1, 5).at(hour: 0, minute: 0)
+        for json in files {
+            let file = try OverridesFile.parse(Data(json.utf8))
+            let ny = NYSECalendar(overrides: file.nyse), fut = FuturesCalendar(overrides: file.futures)
+            for hours in CandleHours.allCases { for hourly in HourlyAlignment.allCases { for m in [2, 10, 30, 60] {
+                let at = { (t: Date) in CandleClock.candle(at: t, calendar: ny, minutes: m, hourly: hourly, hours: hours, futures: fut) }
+                let label = "\(json) \(hours) \(hourly) \(m)m"
+                var t = from, steps = 0, failures = 0
+                while t < to, steps < 20_000, failures < 3 {
+                    steps += 1
+                    let c = at(t)
+                    guard c.isRunning, let start = c.start, let end = c.end else {
+                        guard case .resting(let r?) = c.state, r > t else { XCTFail("\(label): stuck at \(t)"); break }
+                        if at(r.addingTimeInterval(-0.5)).isRunning { XCTFail("\(label): rest ends early at \(r)"); failures += 1 }
+                        t = r
+                        continue
+                    }
+                    if t > from, start != t { XCTFail("\(label): at \(t) the candle starts \(start)"); failures += 1 }
+                    for probe in [start, start.addingTimeInterval((end.timeIntervalSince(start)) / 2), end.addingTimeInterval(-0.5)] {
+                        let p = at(probe)
+                        if p.start != start || p.end != end { XCTFail("\(label): \(probe) gives \(p.start!)–\(p.end!), not \(start)–\(end)"); failures += 1 }
+                    }
+                    t = end
+                }
+            } } }
+        }
+    }
+
+    /// V1: the candle timer's line uses the candle's own format, as beside the candle; the
+    /// old countdown (timer off) keeps its own.
+    func testTheTimersLineUsesTheCandleFormat() {
+        let t = wed.at(hour: 11, minute: 0)
+        let timer = LineOptions(candleMinutes: 60, liveCandle: true, candleOnLine: true)
+        XCTAssertEqual(ClockLogic.sessionLine(at: t, calendar: cal, options: timer).lead, "1h closes in 60:00")
+        XCTAssertEqual(ClockLogic.sessionLine(at: t.addingTimeInterval(1), calendar: cal, options: timer).lead, "1h closes in 59:59")
+        let old = LineOptions(candleMinutes: 60, candleCountdown: true)
+        XCTAssertEqual(ClockLogic.sessionLine(at: t, calendar: cal, options: old).lead, "1h closes in 1:00:00")
+    }
+
+    /// O1: a date in the overrides file replaces the built-in row for that date.
+    func testAFileDateReplacesTheBuiltInRow() throws {
+        let goodFriday = Day(2027, 3, 26)
+        let f = FuturesCalendar(overrides: .init(earlyClose: ["2027-03-26"]))
+        XCTAssertTrue(f.isOpen(at: goodFriday.at(hour: 10, minute: 0)), "the file's halt replaces the built-in shut")
+        XCTAssertTrue(f.isOpen(at: Day(2027, 3, 25).at(hour: 20, minute: 0)), "and Thursday evening trades again")
+        XCTAssertFalse(f.isOpen(at: goodFriday.at(hour: 13, minute: 0)))
+        XCTAssertEqual(FuturesCalendar.replaced(by: .init(earlyClose: ["2027-03-26"])).map(\.name), ["Good Friday"])
+        // A shut in the file replaces a built-in halt.
+        let mlk = Day(2027, 1, 18)
+        XCTAssertFalse(FuturesCalendar(overrides: .init(closed: ["2027-01-18"])).isOpen(at: mlk.at(hour: 10, minute: 0)))
+        // One row per date.
+        XCTAssertEqual(FuturesCalendar(overrides: .init(closed: ["2027-01-18"], earlyClose: ["2027-01-18"]))
+            .entries.filter { $0.day == mlk }.count, 1)
+    }
+
+    /// O1: what wins when the file lists one date in more than one list, as for the NYSE
+    /// lists: `open` beats `closed`; `earlyClose` applies to a day left open.
+    func testWhatWinsWhenTheFileListsADateTwice() {
+        let day = Day(2027, 4, 14), d = "2027-04-14"   // a plain Wednesday
+        let ten = day.at(hour: 10, minute: 0), two = day.at(hour: 14, minute: 0)
+        func cal(_ o: NYSECalendar.Overrides) -> FuturesCalendar { FuturesCalendar(overrides: o) }
+        let cases: [(NYSECalendar.Overrides, Bool, Bool, String)] = [
+            (.init(closed: [d]), false, false, "closed: shut"),
+            (.init(earlyClose: [d]), true, false, "earlyClose: halt at 13:00"),
+            (.init(open: [d]), true, true, "open: a normal day"),
+            (.init(closed: [d], open: [d]), true, true, "closed + open: open"),
+            (.init(earlyClose: [d], open: [d]), true, false, "earlyClose + open: halt"),
+            (.init(closed: [d], earlyClose: [d]), false, false, "closed + earlyClose: shut"),
+            (.init(closed: [d], earlyClose: [d], open: [d]), true, false, "all three: halt"),
+        ]
+        for (o, atTen, atTwo, label) in cases {
+            XCTAssertEqual(cal(o).isOpen(at: ten), atTen, label)
+            XCTAssertEqual(cal(o).isOpen(at: two), atTwo, label)
+        }
+    }
+
+    /// O1: Settings counts each futures date once.
+    func testTheSummaryCountsEachFuturesDateOnce() throws {
+        let file = try OverridesFile.parse(Data(#"{"futures": {"open": ["2027-03-26"], "earlyClose": ["2027-03-26", "2027-04-14"]}}"#.utf8))
+        XCTAssertEqual(file.summary, "Loaded 0 NYSE, 0 London, 0 Tokyo and 2 futures dates")
+    }
+
+    /// O2: the error names what belongs at the level that's wrong.
+    func testOverridesErrorsNameTheRightType() {
+        func message(_ json: String) -> String? {
+            do { _ = try OverridesFile.parse(Data(json.utf8)); return nil } catch { return (error as? OverridesFile.Failure)?.errorDescription }
+        }
+        let object = "an object, like {\"closed\": [\"2026-12-24\"]}."
+        XCTAssertEqual(message(#"{"futures": []}"#), "\"futures\" should be " + object)
+        XCTAssertEqual(message(#"{"futures": "x"}"#), "\"futures\" should be " + object)
+        XCTAssertEqual(message(#"{"london": 3}"#), "\"london\" should be " + object)
+        XCTAssertEqual(message(#"{"futures": {"earlyClose": 20}}"#), "\"futures.earlyClose\" should be a list of dates like \"2026-12-24\".")
+        XCTAssertEqual(message(#"{"futures": {"earlyClose": [true]}}"#), "\"futures.earlyClose[0]\" should be a date like \"2026-12-24\".")
+        XCTAssertEqual(message(#"{"futures": {"open": [{}]}}"#), "\"futures.open[0]\" should be a date like \"2026-12-24\".")
+        XCTAssertEqual(message(#"{"closed": [1]}"#), "\"closed[0]\" should be a date like \"2026-12-24\".")
+        XCTAssertEqual(message("[]"), "the top level should be " + object)
+    }
 }
