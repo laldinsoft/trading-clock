@@ -79,6 +79,30 @@ public struct LiveCandle: Equatable, Sendable {
     }
 }
 
+/// The words and numbers beside the live candle.
+public enum CandleText {
+    /// "5 MIN", "1 HOUR": the timeframe over the time left, upper case like LOCAL.
+    public static func label(_ minutes: Int) -> String { minutes == 60 ? "1 HOUR" : "\(minutes) MIN" }
+
+    /// "2:13", "60:00": minutes and seconds, rounded up like `Countdown.format`, with the
+    /// minutes running up to 60 so an hourly candle keeps its width. Never "0:00" while
+    /// a candle runs.
+    public static func timeLeft(_ seconds: TimeInterval) -> String {
+        let s = max(0, Int(seconds.rounded(.up)))
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
+
+    /// What shows while resting.
+    public static let resting = "—"
+
+    /// The last-seconds look (brighter, semibold): the last 10 s, or 5 s on a
+    /// 1-minute candle (fable's change 4).
+    public static func isLastSeconds(_ c: LiveCandle) -> Bool {
+        guard c.isRunning else { return false }
+        return c.secondsLeft.rounded(.up) <= (c.minutes == 1 ? 5 : 10)
+    }
+}
+
 public enum CandleClock {
     /// The candle at `now`.
     ///
@@ -94,19 +118,20 @@ public enum CandleClock {
     /// 3. Otherwise, with `.always`, clock-aligned candles.
     /// 4. Otherwise `.resting`, with when a candle starts again.
     public static func candle(at now: Date, calendar: NYSECalendar, minutes: Int,
-                              hourly: HourlyAlignment = .clockHour, hours: CandleHours = .stocks) -> LiveCandle {
+                              hourly: HourlyAlignment = .clockHour, hours: CandleHours = .stocks,
+                              futures: FuturesCalendar = .standard) -> LiveCandle {
         let minutes = Candle.choices.contains(minutes) ? minutes : 5
         let step = Double(minutes) * 60
         if let s = calendar.tradingSession(at: now), let span = span(of: s, at: now, minutes: minutes, hourly: hourly) {
             return running(now: now, minutes: minutes, step: step, span: span)
         }
         let stocksResume = nextSessionStart(after: now, calendar: calendar)
-        if hours.includesFutures, FuturesHours.isOpen(at: now) {
-            let end = [FuturesHours.nextClose(after: now), stocksResume].compactMap { $0 }.min()!
+        if hours.includesFutures, futures.isOpen(at: now) {
+            let end = [futures.nextClose(after: now), stocksResume].compactMap { $0 }.min()!
             let span = Span(start: .distantPast, end: end, anchor: hourAnchor(now), phase: .closed, market: .futures)
             return running(now: now, minutes: minutes, step: step, span: span)
         }
-        let futuresResume = hours.includesFutures ? FuturesHours.nextOpen(after: now) : nil
+        let futuresResume = hours.includesFutures ? futures.nextOpen(after: now) : nil
         let resumes = [stocksResume, futuresResume].compactMap { $0 }.min()
         if hours == .always {
             let span = Span(start: .distantPast, end: resumes ?? .distantFuture, anchor: hourAnchor(now), phase: .closed, market: .clock)

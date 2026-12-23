@@ -32,6 +32,9 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Candles") {
+                Toggle(CandleWords.switchTitle, isOn: $settings.liveCandle)
+                Text(CandleWords.switchCaption)
+                    .font(.caption).foregroundStyle(.secondary)
                 Picker("Timeframe", selection: $settings.candleMinutes) {
                     ForEach(Candle.choices, id: \.self) { m in Text(m == 60 ? "1 hour" : "\(m) min").tag(m) }
                 }
@@ -40,21 +43,21 @@ struct SettingsView: View {
                     Text("At 09:30").tag(HourlyAlignment.sessionOpen)
                 }
                 .disabled(settings.candleMinutes != 60)
-                Text("On the hour matches charts with extended hours and futures charts: 09:00, 10:00 and so on, with the 09:00 candle running across the open. At 09:30 matches charts of regular hours only: 09:30, 10:30 and on to 15:30, the last one half an hour. Shorter candles are the same either way.")
+                Text(CandleWords.hourlyCaption)
                     .font(.caption).foregroundStyle(.secondary)
-                Toggle("Tick at each candle close", isOn: $settings.candleTick)
-                Toggle("Count down to the candle close", isOn: $settings.candleCountdown)
-                Text("The tick and the countdown are for regular hours only, from the 09:30 open to the close, on the same candles as above. The countdown shows on the session line from 10:00, once the opening range is done.")
-                    .font(.caption).foregroundStyle(.secondary)
-                // The live candle's own on/off switch comes with its view (part 2); until
-                // then this choice stays greyed out.
-                Picker("Run the candle", selection: $settings.candleHours) {
-                    Text("With US stocks").tag(CandleHours.stocks)
-                    Text("With US stocks and futures").tag(CandleHours.stocksAndFutures)
-                    Text("Always").tag(CandleHours.always)
+                Picker("Runs during", selection: $settings.candleHours) {
+                    Text("US stock hours").tag(CandleHours.stocks)
+                    Text("US stock and futures hours").tag(CandleHours.stocksAndFutures)
+                    Text("All hours").tag(CandleHours.always)
                 }
                 .disabled(!settings.liveCandle)
-                Text(CandleHoursText.caption)
+                Text(CandleWords.hoursCaption)
+                    .font(.caption).foregroundStyle(.secondary)
+                Toggle("Tick at each candle close", isOn: $settings.candleTick)
+                // With the timer on, it shows the time left itself (designer's SPEC §2).
+                Toggle("Count down to the candle close", isOn: $settings.candleCountdown)
+                    .disabled(settings.liveCandle)
+                Text(CandleWords.tickCaption)
                     .font(.caption).foregroundStyle(.secondary)
             }
             AlertsSection(settings: settings, sounds: model.sounds)
@@ -164,7 +167,11 @@ struct SettingsView: View {
     }
 }
 
-/// The caption under "Run the candle".
-enum CandleHoursText {
-    static let caption = "With US stocks: overnight, pre-market, regular hours and after-hours, resting in between. With futures: also while CME's equity index futures trade, Sunday 18:00 to Friday 17:00 with a break from 17:00 to 18:00, so on a normal week the candle runs from Sunday 18:00 to Friday 20:00. CME sets futures hours for each holiday separately and the clock doesn't know them, so on holidays it follows the usual futures week. Always: candles that start on the clock, whatever is open."
+/// Settings ▸ Candles, in the writer's words (23 Dec).
+enum CandleWords {
+    static let switchTitle = "Show a candle timer beside the clock"
+    static let switchCaption = "It fills as the current candle runs and counts down to its close. It tracks time, not prices."
+    static let hourlyCaption = "On the hour: 09:00, 10:00 and so on, as on charts with extended hours and on futures charts. At 09:30: 09:30, 10:30 and so on, as on charts of regular hours only; the last before the close is half an hour. Shorter timeframes are the same either way."
+    static let hoursCaption = "Stock hours: overnight, pre-market, regular and after-hours, resting in between. Futures hours add CME's equity index futures, Sunday 18:00 to Friday 17:00 with a daily pause 17:00–18:00, so a normal week runs unbroken from Sunday 18:00 to Friday 20:00. Futures holiday hours are built in where this version knows them; other days get the usual hours. Add or correct one in the overrides file under Calendar, under \"futures\". All hours: it never rests, open market or not."
+    static let tickCaption = "Regular hours only, on the candles above. The countdown shows on the session line from 10:00, once the opening range is done. With the candle timer on, the timer counts down instead."
 }

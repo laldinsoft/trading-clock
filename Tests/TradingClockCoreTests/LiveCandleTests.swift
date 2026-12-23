@@ -497,24 +497,157 @@ final class LiveCandleTests: XCTestCase {
         assertResting(f(to), resumes: sun.at(hour: 18, minute: 0))
     }
 
-    func testAHolidayFollowsTheNormalFuturesWeek() {
-        // CME sets each holiday's hours in its own notice; the app can't know them, so
-        // futures candles keep the normal week. Christmas 2026 (Friday 25 December):
-        let eveClose = eve.at(hour: 17, minute: 0), christmas = Day(2026, 12, 25), sunday = Day(2026, 12, 27)
-        // after the early close's after-hours, the usual 17:00–18:00 futures break…
-        assertResting(f(eveClose), resumes: eve.at(hour: 18, minute: 0))
-        // …then futures candles on the usual schedule, Christmas Day included, to 17:00;
-        assertMarket(f(eve.at(hour: 18, minute: 0)), .futures, eve.at(hour: 18, minute: 0), eve.at(hour: 18, minute: 5))
-        assertMarket(f(christmas.at(hour: 12, minute: 0), 60), .futures, christmas.at(hour: 12, minute: 0), christmas.at(hour: 13, minute: 0))
-        assertResting(f(christmas.at(hour: 17, minute: 0)), resumes: sunday.at(hour: 18, minute: 0))
-        // stocks only, it rests from the early close's 17:00 to Sunday 21:00.
-        assertResting(f(eveClose, 5, .stocks), resumes: sunday.at(hour: 21, minute: 0))
-        // MLK Day (Monday 18 January 2027): no stock session from Friday 20:00 to Monday
-        // 21:00; the futures week runs from Sunday 18:00 as usual.
+    // MARK: Part 2: futures holidays
+
+    private let fut = FuturesCalendar.standard
+    private func open(_ t: Date) -> Bool { fut.isOpen(at: t) }
+
+    func testChristmas2026() {
+        // Thursday 24 December: futures halt at 13:15 with no evening session; Friday shut;
+        // back Sunday 27 December 18:00. Stocks close early at 13:00, after-hours to 17:00.
+        let sunday = Day(2026, 12, 27)
+        XCTAssertTrue(open(eve.at(hour: 13, minute: 14, second: 59)))
+        XCTAssertFalse(open(eve.at(hour: 13, minute: 15)))
+        XCTAssertFalse(open(eve.at(hour: 18, minute: 0)))
+        XCTAssertFalse(open(Day(2026, 12, 25).at(hour: 12, minute: 0)))
+        XCTAssertEqual(fut.nextOpen(after: eve.at(hour: 13, minute: 15)), sunday.at(hour: 18, minute: 0))
+        XCTAssertEqual(fut.nextClose(after: eve.at(hour: 10, minute: 0)), eve.at(hour: 13, minute: 15))
+        // The candle: stock after-hours until 17:00, then resting until Sunday 18:00, Christmas Day included.
+        assertMarket(f(eve.at(hour: 16, minute: 59)), .stocks, eve.at(hour: 16, minute: 55), eve.at(hour: 17, minute: 0))
+        for t in [eve.at(hour: 17, minute: 0), eve.at(hour: 18, minute: 30), Day(2026, 12, 25).at(hour: 12, minute: 0),
+                  Day(2026, 12, 26).at(hour: 12, minute: 0), sunday.at(hour: 17, minute: 59, second: 59)] {
+            assertResting(f(t), resumes: sunday.at(hour: 18, minute: 0))
+        }
+        assertMarket(f(sunday.at(hour: 18, minute: 0)), .futures, sunday.at(hour: 18, minute: 0), sunday.at(hour: 18, minute: 5))
+        // Stocks only, unchanged: resting from 17:00 to Sunday 21:00.
+        assertResting(f(eve.at(hour: 17, minute: 0), 5, .stocks), resumes: sunday.at(hour: 21, minute: 0))
+    }
+
+    func testNewYear2027() {
+        // Thursday 31 December 2026 closes at 17:00 as usual, with no evening session;
+        // Friday 1 January shut; back Sunday 3 January 18:00.
+        let nye = Day(2026, 12, 31), sunday = Day(2027, 1, 3)
+        XCTAssertTrue(open(nye.at(hour: 16, minute: 59, second: 59)))
+        XCTAssertFalse(open(nye.at(hour: 18, minute: 0)))
+        XCTAssertEqual(fut.nextOpen(after: nye.at(hour: 17, minute: 0)), sunday.at(hour: 18, minute: 0))
+        // After the stocks' 20:00 close, resting to Sunday 18:00 (no overnight stock
+        // session before the holiday either).
+        assertResting(f(nye.at(hour: 20, minute: 0)), resumes: sunday.at(hour: 18, minute: 0))
+        assertResting(f(Day(2027, 1, 1).at(hour: 10, minute: 0)), resumes: sunday.at(hour: 18, minute: 0))
+    }
+
+    func testAMondayHoliday() {
+        // MLK Day 2027: futures trade Sunday 18:00 to Monday 13:00, then 18:00 again; no stocks until Monday 21:00.
         let mlk = Day(2027, 1, 18)
-        assertMarket(f(mlk.at(hour: 11, minute: 0)), .futures, mlk.at(hour: 11, minute: 0), mlk.at(hour: 11, minute: 5))
-        assertResting(f(mlk.at(hour: 17, minute: 0)), resumes: mlk.at(hour: 18, minute: 0))
+        assertMarket(f(Day(2027, 1, 17).at(hour: 18, minute: 0)), .futures, Day(2027, 1, 17).at(hour: 18, minute: 0),
+                     Day(2027, 1, 17).at(hour: 18, minute: 5))
+        assertMarket(f(mlk.at(hour: 12, minute: 59, second: 59)), .futures, mlk.at(hour: 12, minute: 55), mlk.at(hour: 13, minute: 0))
+        assertMarket(f(mlk.at(hour: 12, minute: 30), 60), .futures, mlk.at(hour: 12, minute: 0), mlk.at(hour: 13, minute: 0))
+        assertResting(f(mlk.at(hour: 13, minute: 0)), resumes: mlk.at(hour: 18, minute: 0))
+        assertMarket(f(mlk.at(hour: 18, minute: 0)), .futures, mlk.at(hour: 18, minute: 0), mlk.at(hour: 18, minute: 5))
         assertMarket(f(mlk.at(hour: 21, minute: 0)), .stocks, mlk.at(hour: 21, minute: 0), mlk.at(hour: 21, minute: 5))
-        assertResting(f(mlk.at(hour: 11, minute: 0), 5, .stocks), resumes: mlk.at(hour: 21, minute: 0))
+    }
+
+    func testThe2027Table() {
+        let t = { (y: Int, m: Int, d: Int, h: Int, mi: Int) in Day(y, m, d).at(hour: h, minute: mi) }
+        // Halts at 13:00, open again at 18:00.
+        for (m, d) in [(1, 18), (2, 15), (5, 31), (7, 5), (9, 6), (11, 25)] {
+            XCTAssertTrue(open(t(2027, m, d, 12, 59)), "\(m)/\(d)")
+            XCTAssertFalse(open(t(2027, m, d, 13, 0)), "\(m)/\(d)")
+            XCTAssertEqual(fut.nextOpen(after: t(2027, m, d, 13, 0)), t(2027, m, d, 18, 0), "\(m)/\(d)")
+        }
+        // Good Friday: shut from Thursday's 17:00 to Sunday 18:00.
+        XCTAssertFalse(open(t(2027, 3, 25, 18, 0)))
+        XCTAssertEqual(fut.nextOpen(after: t(2027, 3, 25, 17, 0)), t(2027, 3, 28, 18, 0))
+        // Juneteenth (observed Friday 18 June): 13:00, then the weekend.
+        XCTAssertTrue(open(t(2027, 6, 18, 12, 59)))
+        XCTAssertEqual(fut.nextOpen(after: t(2027, 6, 18, 13, 0)), t(2027, 6, 20, 18, 0))
+        // The day after Thanksgiving: 13:15, then the weekend.
+        XCTAssertTrue(open(t(2027, 11, 26, 13, 14)))
+        XCTAssertFalse(open(t(2027, 11, 26, 13, 15)))
+        XCTAssertEqual(fut.nextOpen(after: t(2027, 11, 26, 13, 15)), t(2027, 11, 28, 18, 0))
+        // Christmas 2027 (observed Friday 24 December): Thursday closes at 17:00 with no
+        // evening session; back Sunday 26 December.
+        XCTAssertTrue(open(t(2027, 12, 23, 16, 59)))
+        XCTAssertFalse(open(t(2027, 12, 23, 18, 0)))
+        XCTAssertEqual(fut.nextOpen(after: t(2027, 12, 23, 17, 0)), t(2027, 12, 26, 18, 0))
+        // Friday 31 December 2027 is a normal Friday.
+        XCTAssertTrue(open(t(2027, 12, 31, 12, 0)))
+        XCTAssertEqual(FuturesCalendar.known.count, 13)
+    }
+
+    func testAHolidayNotInTheTableFollowsTheNormalWeek() {
+        let none = FuturesCalendar(entries: [])
+        let x = CandleClock.candle(at: Day(2026, 12, 25).at(hour: 12, minute: 0), calendar: cal, minutes: 5,
+                                   hours: .stocksAndFutures, futures: none)
+        XCTAssertEqual(x.market, .futures)
+        XCTAssertTrue(none.isOpen(at: Day(2027, 1, 18).at(hour: 15, minute: 0)))
+    }
+
+    func testTheOverridesFileAddsAndCorrects() throws {
+        let file = try OverridesFile.parse(Data(#"{"futures": {"closed": ["2027-04-02"], "earlyClose": ["2027-03-05"], "open": ["2027-01-18"]}}"#.utf8))
+        XCTAssertEqual(file.futures.closed, ["2027-04-02"])
+        XCTAssertEqual(file.summary, "Loaded 0 NYSE, 0 London, 0 Tokyo and 3 futures dates")
+        let f = FuturesCalendar(overrides: file.futures)
+        // A shut day: from Thursday 17:00 to Sunday.
+        XCTAssertFalse(f.isOpen(at: Day(2027, 4, 1).at(hour: 20, minute: 0)))
+        XCTAssertFalse(f.isOpen(at: Day(2027, 4, 2).at(hour: 10, minute: 0)))
+        // An early close: 13:00 to 18:00.
+        XCTAssertFalse(f.isOpen(at: Day(2027, 3, 5).at(hour: 13, minute: 30)))
+        XCTAssertTrue(f.isOpen(at: Day(2027, 3, 5).at(hour: 12, minute: 59)))
+        // "open" drops MLK Day's halt from the table.
+        XCTAssertTrue(f.isOpen(at: Day(2027, 1, 18).at(hour: 15, minute: 0)))
+        // A file without "futures" reads as before.
+        XCTAssertEqual(try OverridesFile.parse(Data(#"{"closed": ["2027-04-02"]}"#.utf8)).summary,
+                       "Loaded 1 NYSE, 0 London and 0 Tokyo dates")
+        XCTAssertEqual(try OverridesFile.parse(Data(#"{"futures": {"closed": ["2027-02-30"]}}"#.utf8)).rejected, ["2027-02-30"])
+    }
+
+    // MARK: Part 2: the words beside the candle
+
+    func testTheCandleText() {
+        XCTAssertEqual(CandleText.timeLeft(300), "5:00")
+        XCTAssertEqual(CandleText.timeLeft(3600), "60:00")
+        XCTAssertEqual(CandleText.timeLeft(3149.5), "52:30")
+        XCTAssertEqual(CandleText.timeLeft(0.2), "0:01")
+        XCTAssertEqual(CandleText.timeLeft(150), "2:30")
+        XCTAssertEqual(Candle.choices.map(CandleText.label),
+                       ["1 MIN", "2 MIN", "3 MIN", "5 MIN", "10 MIN", "15 MIN", "30 MIN", "1 HOUR"])
+        // The last seconds: 5 on a 1-minute candle, 10 on the others.
+        let t = wed.at(hour: 11, minute: 10)
+        XCTAssertTrue(CandleText.isLastSeconds(c(t.addingTimeInterval(-5), 1)))
+        XCTAssertFalse(CandleText.isLastSeconds(c(t.addingTimeInterval(-6), 1)))
+        XCTAssertTrue(CandleText.isLastSeconds(c(t.addingTimeInterval(-10), 5)))
+        XCTAssertFalse(CandleText.isLastSeconds(c(t.addingTimeInterval(-11), 5)))
+        XCTAssertFalse(CandleText.isLastSeconds(c(fri.at(hour: 20, minute: 30))))
+        // Never "0:00" while running: one second before the end reads 0:01.
+        XCTAssertEqual(CandleText.timeLeft(c(t.addingTimeInterval(-1)).secondsLeft), "0:01")
+        XCTAssertEqual(CandleText.timeLeft(c(t).secondsLeft), "5:00")
+    }
+
+    // MARK: Part 2: the line on a small panel
+
+    private func smallLine(_ at: Date, _ hours: CandleHours = .stocksAndFutures, alerts: [CustomAlert] = [],
+                           headsUp: Int = 5, onLine: Bool = true) -> String {
+        ClockLogic.sessionLine(at: at, calendar: cal, options: LineOptions(headsUpMinutes: headsUp, candleMinutes: 5, candleCountdown: true,
+                                                                           alerts: alerts, liveCandle: true, candleHours: hours,
+                                                                           candleOnLine: onLine)).text
+    }
+
+    func testOnASmallPanelTheLineCarriesTheTimeLeftWheneverTheCandleRuns() {
+        XCTAssertEqual(smallLine(wed.at(hour: 11, minute: 7, second: 30)), "5m closes in 2:30")
+        XCTAssertEqual(smallLine(wed.at(hour: 23, minute: 12, second: 20)), "5m closes in 2:40", "overnight")
+        XCTAssertEqual(smallLine(wed.at(hour: 6, minute: 0, second: 1)), "5m closes in 4:59", "pre-market")
+        XCTAssertEqual(smallLine(wed.at(hour: 20, minute: 32, second: 40)), "5m closes in 2:20", "futures hours")
+        XCTAssertEqual(smallLine(eve.at(hour: 11, minute: 2)), "5m closes in 3:00 · Early close 13:00", "the notice stays")
+        // Resting: the session line as usual.
+        XCTAssertEqual(smallLine(wed.at(hour: 20, minute: 32, second: 40), .stocks), "Overnight in 27:20")
+        XCTAssertEqual(smallLine(fri.at(hour: 20, minute: 30)), "Closed · Weekend")
+        // Alerts and heads-ups still win.
+        XCTAssertEqual(smallLine(wed.at(hour: 15, minute: 57)), "Close in 3:00")
+        XCTAssertEqual(smallLine(wed.at(hour: 11, minute: 7), alerts: [CustomAlert(hour: 11, minute: 10, label: "CPI")]), "CPI in 3:00")
+        // Beside the candle (a big panel), never on the line.
+        XCTAssertEqual(smallLine(wed.at(hour: 11, minute: 7, second: 30), onLine: false), "Open")
+        XCTAssertEqual(smallLine(wed.at(hour: 20, minute: 32, second: 40), onLine: false), "Overnight in 27:20")
     }
 }

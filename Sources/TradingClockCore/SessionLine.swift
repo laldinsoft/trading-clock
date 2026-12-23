@@ -144,14 +144,20 @@ public struct LineOptions: Equatable, Sendable {
     public var liveCandle: Bool
     /// Where hourly candles start, for the candle, the tick and the countdown alike.
     public var hourly: HourlyAlignment
+    /// When the live candle runs outside the stock sessions.
+    public var candleHours: CandleHours
+    /// The panel is too small for the time left beside the live candle, so the line
+    /// carries it ("5m closes in 2:13") whenever the candle runs.
+    public var candleOnLine: Bool
 
     public init(headsUpMinutes: Int = 0, headsUpOvernight: Bool = false, candleMinutes: Int = 5, candleTick: Bool = false,
                 candleCountdown: Bool = false, showCountdown: Bool = false, alerts: [CustomAlert] = [],
-                liveCandle: Bool = false, hourly: HourlyAlignment = .clockHour) {
+                liveCandle: Bool = false, hourly: HourlyAlignment = .clockHour, candleHours: CandleHours = .stocks,
+                candleOnLine: Bool = false) {
         self.headsUpMinutes = headsUpMinutes; self.headsUpOvernight = headsUpOvernight
         self.candleMinutes = candleMinutes; self.candleTick = candleTick
         self.candleCountdown = candleCountdown; self.showCountdown = showCountdown; self.alerts = alerts
-        self.liveCandle = liveCandle; self.hourly = hourly
+        self.liveCandle = liveCandle; self.hourly = hourly; self.candleHours = candleHours; self.candleOnLine = candleOnLine
     }
 
     /// The bells a heads-up comes before, with these options.
@@ -332,11 +338,13 @@ extension ClockLogic {
     /// 1. one of your alerts, from five minutes before to a minute after;
     /// 2. a heads-up countdown to the open, the close or the after-hours close (and the
     ///    overnight open, when chosen);
-    /// 3. the candle countdown, in regular hours;
+    /// 3. the candle countdown: with the live candle on, only on a panel too small for
+    ///    the time beside the candle, whenever it runs; with it off, in regular hours;
     /// 4. the session name (or the boundary countdown), with an early close or
     ///    tomorrow's holiday added; in the evening pause before an overnight session,
     ///    the countdown to it.
-    public static func sessionLine(at now: Date, calendar: NYSECalendar, options: LineOptions) -> SessionLine {
+    public static func sessionLine(at now: Date, calendar: NYSECalendar, options: LineOptions,
+                                   futures: FuturesCalendar = .standard) -> SessionLine {
         // 1. Alerts: the nearest one in the window.
         let upcoming = options.alerts.compactMap { a -> (CustomAlert, Date)? in
             guard let t = a.next(atOrAfter: now.addingTimeInterval(-alertAfter), calendar: calendar),
@@ -362,9 +370,18 @@ extension ClockLogic {
 
         let ahead = dayNotice(at: now, calendar: calendar)
 
-        // 3. Candle countdown, once the opening range is over; not while the live candle
-        // shows the same countdown beside the clock.
-        if options.candleCountdown, !options.liveCandle, options.candleMinutes > 0, phase == .regular, let s = session,
+        // 3. With the live candle on, its time left when the panel is too small to show it
+        // beside the candle, in every hour the candle runs (futures hours included);
+        // otherwise never. With it off, the regular-hours countdown once the opening
+        // range is over.
+        if options.liveCandle {
+            let c = CandleClock.candle(at: now, calendar: calendar, minutes: options.candleMinutes,
+                                       hourly: options.hourly, hours: options.candleHours, futures: futures)
+            if options.candleOnLine, c.isRunning {
+                let lead = "\(Candle.label(c.minutes)) closes in \(Countdown.format(c.secondsLeft))"
+                return SessionLine(lead: lead, kind: .countdown, notice: ahead)
+            }
+        } else if options.candleCountdown, options.candleMinutes > 0, phase == .regular, let s = session,
            RangeProgress(open: s.open, now: now) == nil,
            let close = Candle.nextClose(after: now, session: s, minutes: options.candleMinutes, hourly: options.hourly) {
             let lead = "\(Candle.label(options.candleMinutes)) closes in \(Countdown.format(close.timeIntervalSince(now)))"

@@ -141,7 +141,7 @@ final class AppSettings {
     var lineOptions: LineOptions {
         LineOptions(headsUpMinutes: headsUpMinutes, headsUpOvernight: headsUpOvernight, candleMinutes: candleMinutes,
                     candleTick: candleTick, candleCountdown: candleCountdown, showCountdown: showCountdown, alerts: customAlerts,
-                    liveCandle: liveCandle, hourly: hourlyAlignment)
+                    liveCandle: liveCandle, hourly: hourlyAlignment, candleHours: candleHours)
     }
 
     func shows(_ market: WorldMarket) -> Bool { !hiddenMarkets.contains(market.id) }
