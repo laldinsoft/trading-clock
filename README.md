@@ -89,9 +89,14 @@ The download is signed by Laldinsoft Ltd and notarized by Apple, so it opens nor
 
 ### Updates
 
-From 0.4.0, Trading Clock updates itself. It checks this repository's releases at launch and once a day and downloads a new version when there is one. The new version goes in only if its checksum matches and it is signed by Laldinsoft and notarized by Apple; it then replaces the app in one step, wherever the app is kept, and the clock reopens. Automatic installs wait until outside regular hours and at least ten minutes from any bell.
+From 0.4.0, Trading Clock updates itself. It checks this repository's latest release about 30 seconds after it starts and then about once a day while it runs (a Mac that is asleep, or a copy with checking off, doesn't check), and downloads a new version when there is one. The new version goes in only if its checksum matches, it is signed by Laldinsoft and notarized by Apple, and it is newer than the copy that is running. It then takes that copy's place in one step, the old copy goes to the Trash (never deleted), and the clock reopens. If the Trash refuses it, the update line in Settings ▸ Updates says where it was left. If the copy was moved or replaced since the clock started, if its folder can't be changed, or if its disk can't swap two folders in one step, nothing is replaced: quit and reopen Trading Clock, or download the new version and replace the app by hand.
 
-**Check for Updates…** in the menu checks at once. Settings ▸ Updates turns off automatic checking, or only automatic installing; with installing off, a new version waits in the menu as **Install X.Y.Z and Relaunch**.
+**What waits.** An update never installs or reopens the clock during a simulation or the day tour, or within ten minutes of any bell (heads-ups and your own alerts included). Checking, downloading and verifying can still happen then.
+- An automatic install also waits until outside regular hours, and until the latest check has succeeded and still offers that version.
+- An install you choose goes in as soon as it is downloaded and verified, during regular hours too. If a bell is near or a simulation or the tour is running, it waits until they are over, even with automatic installs off.
+- **Not Now** cancels an install you chose earlier, and holds back automatic installs of that version for a day, also after the clock restarts. Choosing Install for that version ends it.
+
+**Check for Updates…** in the menu checks at once. Settings ▸ Updates turns off automatic checking, or only automatic installing; with installing off, a new version waits in the menu as **Install X.Y.Z and Relaunch**, which installs exactly the version it names (if a newer one has appeared since, it asks about that one first).
 
 Version 0.3.0 and earlier have no updater: download the new version once, by hand, and replace the app in Applications.
 

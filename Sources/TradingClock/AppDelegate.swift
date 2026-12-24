@@ -166,7 +166,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         clickThroughItem.state = settings.clickThrough ? .on : .off
         loginItem.state = LoginItemManager.isEnabled ? .on : .off
         realTimeItem.isEnabled = model.isSimulating
-        if let version = updater.staged?.version ?? updater.pending?.version {
+        let version = updater.staged?.version ?? updater.pending?.version
+        // The item carries the version it shows, so choosing it never installs another.
+        installUpdateItem.representedObject = version?.description
+        if let version {
             installUpdateItem.title = "Install \(version) and Relaunch"
             installUpdateItem.isHidden = false
             installUpdateItem.isEnabled = !updater.busy
@@ -199,7 +202,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     @objc private func quit() { NSApp.terminate(nil) }
     @objc private func checkForUpdates() { Task { await updater.check(userInitiated: true) } }
-    @objc private func installUpdate() { Task { await updater.installPending() } }
+    @objc private func installUpdate(_ sender: NSMenuItem) {
+        let shown = (sender.representedObject as? String).flatMap(AppVersion.init)
+        Task { await updater.installPending(shown: shown) }
+    }
 
     /// A downloaded update that never went in is not kept between launches.
     func applicationWillTerminate(_ notification: Notification) { updater.discardStaged() }

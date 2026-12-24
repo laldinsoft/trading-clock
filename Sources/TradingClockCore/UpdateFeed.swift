@@ -133,19 +133,26 @@ public enum UpdateFeed {
     }
 }
 
-/// When an automatic install may relaunch the clock without getting in the trader's way.
+/// When an install may relaunch the clock without getting in the trader's way.
 public enum UpdateTiming {
     public static let margin: TimeInterval = 10 * 60
 
-    /// Never during regular hours, and never within ten minutes of a bell on either side:
-    /// a session bell (the overnight open included, chime or not), a range stage, or any of
-    /// `otherBells` (heads-ups, the user's alerts). The overnight session counts as outside
-    /// regular hours, like pre-market and after-hours.
-    public static func isQuiet(at now: Date, calendar: NYSECalendar, otherBells: [Date] = [], margin: TimeInterval = margin) -> Bool {
-        guard calendar.phase(at: now) != .regular else { return false }
+    /// No bell within ten minutes on either side: a session bell (the overnight open
+    /// included, chime or not), a range stage, or any of `otherBells` (heads-ups, the user's
+    /// alerts). Every install needs this, the ones the user clicks too: a relaunch at a bell
+    /// could miss it.
+    public static func isClearOfBells(at now: Date, calendar: NYSECalendar, otherBells: [Date] = [],
+                                      margin: TimeInterval = margin) -> Bool {
         let from = now.addingTimeInterval(-margin), to = now.addingTimeInterval(margin)
         guard calendar.events(after: from, through: to).isEmpty else { return false }
         return !otherBells.contains { $0 > from && $0 <= to }
+    }
+
+    /// An automatic install: never during regular hours, and clear of any bell. The overnight
+    /// session counts as outside regular hours, like pre-market and after-hours.
+    public static func isQuiet(at now: Date, calendar: NYSECalendar, otherBells: [Date] = [], margin: TimeInterval = margin) -> Bool {
+        guard calendar.phase(at: now) != .regular else { return false }
+        return isClearOfBells(at: now, calendar: calendar, otherBells: otherBells, margin: margin)
     }
 
     /// Whether a check is due: none yet, or the last was at least `interval` ago (or in
