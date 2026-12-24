@@ -73,6 +73,9 @@ final class FakeBackend: UpdateBackend {
         return committed ? cleanup : .removed
     }
     func checkReplaceable() throws {}
+    /// False stands for a copy moved or replaced after the swap.
+    var inPlace = true
+    func isInPlace(_ staged: UpdateInstaller.Staged, verified: UpdateInstaller.Verified) -> Bool { inPlace }
     /// False stands for a relaunch helper that couldn't start.
     var relaunchWorks = true
     func relaunch() -> Bool { relaunches += 1; return relaunchWorks }
@@ -94,7 +97,14 @@ final class FakePrompts: UpdatePrompts {
     /// Keep an offer on screen until `answer`.
     var holdOffer = false
     private(set) var offerHold: CheckedContinuation<OfferAnswer, Never>?
-    func inform(_ title: String, _ text: String) { informed.append(title) }
+    /// The message on screen now, if any, and what it is about (a newer one replaces it).
+    private(set) var showing: (title: String, notice: UpdateNotice)?
+    func inform(_ title: String, _ text: String, notice: UpdateNotice) {
+        informed.append(title)
+        showing = (title, notice)
+    }
+    func retire(_ notice: UpdateNotice) { if showing?.notice == notice { showing = nil } }
+    func dismissOffer() { answer(.dismissed) }
     func offer(_ release: ReleaseInfo, current: AppVersion?) async -> OfferAnswer {
         offers += 1
         whileOffered?()

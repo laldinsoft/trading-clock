@@ -362,6 +362,15 @@ struct UpdateInstaller: Sendable {
         }
     }
 
+    /// After the exchange: the folder at the app's path is the one that was verified and swapped
+    /// in (the exchange moves folders, so its volume and inode travel with it), with our bundle
+    /// id and the new version. A stat and a plist read.
+    static func isInPlace(_ staged: Staged, verified: Verified) -> Bool {
+        guard let now = Found.at(staged.installed) else { return false }
+        return now.device == verified.device && now.inode == verified.inode
+            && now.bundleID == bundleID && now.version == staged.version
+    }
+
     /// Cleans up after an update:
     /// - after a successful exchange, whatever came out of it (normally the old copy) goes to
     ///   the Trash, never deleted, then the emptied staging folder is removed. If the Trash

@@ -35,6 +35,7 @@ final class HeldInstallTests: XCTestCase {
         }
         func relaunch() -> Bool { observed.append("relaunch"); return b.relaunch() }
         func checkReplaceable() throws {}
+        func isInPlace(_ s: UpdateInstaller.Staged, verified: UpdateInstaller.Verified) -> Bool { b.isInPlace(s, verified: verified) }
         func discard(_ s: UpdateInstaller.Staged, committed: Bool) -> UpdateInstaller.Cleanup { b.discard(s, committed: committed) }
         func clean() { UserDefaults(suiteName: suite)!.removePersistentDomain(forName: suite) }
 
@@ -314,19 +315,14 @@ final class HeldInstallTests: XCTestCase {
         XCTAssertEqual(r.b.commits, 1, "still the latest: installed after the check")
     }
 
-    /// With automatic installs off: an offer, a failed check, a click on the shown version, then
-    /// a bell comes near during the final check. The click is now held, and a held click waits
-    /// for a check that succeeds, although the copy downloaded after the failure.
+    /// With automatic installs off: a click on a fresh offer, held because a bell came near
+    /// during the final check; then a check fails. A held click waits for a check that succeeds.
     func testAHeldClickAfterAFailedCheckWaitsForASuccessfulCheck() async {
         struct Down: Error {}
         let r = Rig()
         defer { r.clean() }
         await r.u.check(userInitiated: false)  // finds 0.4.0, nothing downloaded
         XCTAssertNotNil(r.u.pending)
-        r.b.fetchError = Down()
-        r.clock += 24 * 3600
-        await r.u.tick()                        // the daily check fails
-        XCTAssertFalse(r.u.confirmed)
         r.b.holdReverify = true
         let click = Task { await r.u.installPending(shown: AppVersion("0.4.0")) }
         for _ in 0..<1000 where r.b.reverifyHold == nil { await Task.yield() }
@@ -336,7 +332,10 @@ final class HeldInstallTests: XCTestCase {
         await click.value
         XCTAssertNotNil(r.u.staged)
         XCTAssertTrue(r.u.approved)
-        XCTAssertFalse(r.u.confirmed, "downloading isn't a successful check")
+        r.b.fetchError = Down()
+        r.clock += 24 * 3600
+        await r.u.tick()                        // the daily check fails
+        XCTAssertFalse(r.u.confirmed)
         r.c.bellNear = false
         r.clock += 60
         await r.u.tick()
@@ -347,7 +346,10 @@ final class HeldInstallTests: XCTestCase {
         XCTAssertEqual(r.b.commits, 1)
     }
 
-    func testAnImmediateClickAfterAFailedCheckStillGoesIn() async {
+    /// The brief (round 3): Install on an offer whose last successful check is over ten minutes
+    /// old checks again first. With the feed down, it says so and installs nothing; once the
+    /// feed is back, the same click goes in.
+    func testAClickOnAStaleOfferWhileTheFeedIsDownInstallsNothing() async {
         struct Down: Error {}
         let r = Rig()
         defer { r.clean() }
@@ -356,7 +358,12 @@ final class HeldInstallTests: XCTestCase {
         r.clock += 24 * 3600
         await r.u.tick()
         await r.u.installPending(shown: AppVersion("0.4.0"))
-        XCTAssertEqual(r.b.commits, 1, "the user's own click, nothing in the way")
+        XCTAssertEqual(r.b.commits, 0)
+        XCTAssertEqual(r.b.prepares, 0)
+        XCTAssertEqual(r.p.informed, ["Couldn't check for updates."])
+        r.b.fetchError = nil
+        await r.u.installPending(shown: AppVersion("0.4.0"))
+        XCTAssertEqual(r.b.commits, 1, "checked again, the same version: it goes on")
     }
 
     // MARK: Other order-of-operations checks

@@ -63,6 +63,7 @@ final class UpdaterRoundTwoTests: XCTestCase {
             return b.discard(s, committed: committed)
         }
         func checkReplaceable() throws {}
+        func isInPlace(_ s: UpdateInstaller.Staged, verified: UpdateInstaller.Verified) -> Bool { b.isInPlace(s, verified: verified) }
         func relaunch() -> Bool { reopensAt.append(left); return b.relaunch() }
         func clean() { d.removePersistentDomain(forName: suite) }
     }
@@ -334,6 +335,27 @@ final class UpdaterRoundTwoTests: XCTestCase {
         notNow.performClick(nil)
         let got = await answer.value
         XCTAssertEqual(got, .later)
+    }
+
+    /// Round 3: a notice goes when retired; another kind stays. An open offer closes unanswered.
+    func testRetiringANoticeAndDismissingAnOffer() async {
+        _ = NSApplication.shared
+        let prompts = AlertPrompts()
+        prompts.present = { _ in }
+        prompts.inform("Trading Clock 0.4.0 will install shortly.", "x", notice: .held)
+        prompts.retire(.busy)
+        XCTAssertEqual(prompts.windows.count, 1, "another kind stays")
+        prompts.retire(.held)
+        XCTAssertTrue(prompts.windows.isEmpty)
+        let answer = Task { await prompts.offer(FakeBackend().release, current: AppVersion("0.3.0")) }
+        for _ in 0..<1000 where prompts.windows.isEmpty { await Task.yield() }
+        prompts.inform("Up to date.", "y")
+        prompts.retire(.message)
+        XCTAssertEqual(prompts.windows.count, 1, "retiring messages leaves the offer")
+        prompts.dismissOffer()
+        let got = await answer.value
+        XCTAssertEqual(got, .dismissed)
+        XCTAssertTrue(prompts.windows.isEmpty)
     }
 
     func testANewerMessageReplacesAnOlderOne() {

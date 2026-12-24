@@ -22,6 +22,9 @@ protocol UpdateBackend: AnyObject {
     /// After an exchange, moves what came out to the Trash; otherwise removes the staging.
     @discardableResult
     func discard(_ staged: UpdateInstaller.Staged, committed: Bool) -> UpdateInstaller.Cleanup
+    /// After an exchange: the copy at the app's path is still the one put there (folder, bundle
+    /// id, version). Checked straight before quitting to reopen.
+    func isInPlace(_ staged: UpdateInstaller.Staged, verified: UpdateInstaller.Verified) -> Bool
     func checkReplaceable() throws
     /// Starts the new copy and quits. False if it couldn't, leaving this process running.
     func relaunch() -> Bool
@@ -33,6 +36,18 @@ enum OfferAnswer: Equatable, Sendable {
     case install
     /// Not Now. (Release Notes opens the page and leaves the window up: it is no answer.)
     case later
+    /// Closed by the updater because a check fell due: no answer at all.
+    case dismissed
+}
+
+/// What a message window is about, so it can go when that stops being true.
+enum UpdateNotice: Equatable, Sendable {
+    /// A one-off message.
+    case message
+    /// "Will install shortly": goes when the held click is withdrawn.
+    case held
+    /// "Already running": goes when the updater is free again.
+    case busy
 }
 
 /// The update windows. None is modal: a modal loop would hold up the main queue, and with it
@@ -40,8 +55,16 @@ enum OfferAnswer: Equatable, Sendable {
 /// answers later instead. Replaced in tests.
 @MainActor
 protocol UpdatePrompts: AnyObject {
-    func inform(_ title: String, _ text: String)
+    func inform(_ title: String, _ text: String, notice: UpdateNotice)
+    /// Closes the message about `notice`, if one is up.
+    func retire(_ notice: UpdateNotice)
     func offer(_ release: ReleaseInfo, current: AppVersion?) async -> OfferAnswer
+    /// Closes an open offer, which answers `.dismissed`.
+    func dismissOffer()
+}
+
+extension UpdatePrompts {
+    func inform(_ title: String, _ text: String) { inform(title, text, notice: .message) }
 }
 
 /// Checks GitHub Releases for a newer Trading Clock at launch and about once a day,
@@ -85,8 +108,24 @@ final class Updater {
     /// The version the user clicked Install for. If it couldn't go in at once (a bell near, a
     /// simulation or the tour), it goes in once it may, even with automatic installs off. Not
     /// kept across a quit, like the staged copy itself.
-    private(set) var approval: AppVersion?
+    private(set) var approval: AppVersion? {
+        // "Will install shortly" is no longer true once the click is withdrawn or dropped.
+        didSet { if approval == nil, oldValue != nil { prompts.retire(.held) } }
+    }
     var approved: Bool { approval != nil }
+    /// When a check last succeeded (this run only). An Install on an offer older than
+    /// `offerFreshness` checks again first.
+    @ObservationIgnored private var lastSucceeded: Date?
+    static let offerFreshness: TimeInterval = 10 * 60
+    private var offerIsFresh: Bool {
+        guard let lastSucceeded else { return false }
+        let elapsed = now().timeIntervalSince(lastSucceeded)
+        return elapsed >= 0 && elapsed <= Self.offerFreshness
+    }
+    /// An offer window is up.
+    @ObservationIgnored private var offerOpen = false
+    /// The "already running" message is up.
+    @ObservationIgnored private var busyNoticeUp = false
     /// Not Now, per version: when each was declined (UserDefaults `declinedUpdates`, so it
     /// outlasts a restart). For a day the version isn't installed by itself; a click on
     /// Install for that version ends it.
@@ -108,7 +147,9 @@ final class Updater {
         approval == v || (autoInstall() && !isDeclined(v))
     }
     /// A check, an offer or an install is running.
-    private(set) var busy = false
+    private(set) var busy = false {
+        didSet { if !busy, busyNoticeUp { busyNoticeUp = false; prompts.retire(.busy) } }
+    }
     /// The version swapped in on disk. Once set, nothing else is checked or exchanged:
     /// the app is relaunching, waiting to reopen, or must be reopened by hand.
     private(set) var installed: AppVersion?
@@ -116,6 +157,8 @@ final class Updater {
     private(set) var reopenWaits = false
     /// Whether the install that went in was automatic, for the reopen's gate.
     @ObservationIgnored private var reopenIsAutomatic = false
+    /// What was swapped in, to check before quitting to reopen.
+    @ObservationIgnored private var swappedIn: (staged: UpdateInstaller.Staged, verified: UpdateInstaller.Verified)?
     /// Where the copy an update replaced was left, when the Trash refused it. Kept across the
     /// restart, and shown until nothing is at that path any more.
     private(set) var leftover: String? { didSet { defaults.set(leftover, forKey: "updateLeftover") } }
@@ -234,6 +277,8 @@ final class Updater {
     /// Once a copy is swapped in, only its reopen is left to do.
     func tick() async {
         if installed != nil { reopenIfAllowed(); return }
+        // An offer left open doesn't hold up checks: it closes, unanswered, when one falls due.
+        if offerOpen { if checkIsDue { prompts.dismissOffer() }; return }
         guard !busy else { return }
         if checkIsDue { await check(userInitiated: false) }
         guard !busy, installed == nil else { return }
@@ -255,7 +300,9 @@ final class Updater {
     private func offer(_ release: ReleaseInfo) async -> OfferAnswer? {
         guard !busy else { return nil }
         busy = true
+        offerOpen = true
         let answer = await prompts.offer(release, current: current)
+        offerOpen = false
         busy = false
         if answer == .later {
             approval = nil
@@ -265,7 +312,12 @@ final class Updater {
     }
 
     private func informBusy() {
-        prompts.inform("An update check or install is already running.", "Try again in a moment.")
+        prompts.inform("An update check or install is already running.", "Try again in a moment.", notice: .busy)
+        busyNoticeUp = true
+    }
+
+    private func informGone(_ version: AppVersion) {
+        prompts.inform("Trading Clock \(version) is no longer available.", "Choose Check for Updates… to look again.")
     }
 
     // MARK: Check
@@ -284,13 +336,32 @@ final class Updater {
             if userInitiated { informBusy() }
             return
         }
+        guard case .latest(let latest) = await refresh(userInitiated: userInitiated) else { return }
+        guard let latest else {
+            if userInitiated { prompts.inform("Trading Clock is up to date.", "You have \(current?.description ?? "this version"), and there is no newer release.") }
+            return
+        }
+        if userInitiated {
+            if await offer(latest) == .install { await installChosen(latest.version) }
+        } else if staged == nil, autoInstall() {
+            // Download and verify now; the swap waits for a quiet moment.
+            await install(latest, userInitiated: false)
+        }
+    }
+
+    private enum Refresh { case failed, latest(ReleaseInfo?) }
+
+    /// Reads the feed, and brings the waiting copy and the offer in line with it: a waiting copy
+    /// that isn't the latest release (superseded or withdrawn) is dropped. `.latest(nil)` means
+    /// nothing is newer than this copy.
+    private func refresh(userInitiated: Bool) async -> Refresh {
         busy = true
         state = .checking
         let release: ReleaseInfo
         do {
             release = try await backend.fetchRelease()
             lastChecked = now()
-            // The last check succeeded; a waiting copy that isn't this release is dropped below.
+            lastSucceeded = now()
             confirmed = true
         } catch {
             if !userInitiated { lastChecked = now() }  // don't retry a failing feed every minute
@@ -300,35 +371,37 @@ final class Updater {
             state = .failed(error.localizedDescription)
             if userInitiated { prompts.inform("Couldn't check for updates.", error.localizedDescription) }
             // Nothing from an earlier check is installed on the strength of a failed one.
-            return
+            return .failed
         }
         busy = false
-
-        if let s = staged {
-            if s.version == release.version {
-                pending = release
-                state = .ready(s.version)
-                if userInitiated, await offer(release) == .install { await commitIfAllowed(userInitiated: true) }
-                return
-            }
-            // Superseded or withdrawn: the waiting copy is ours to remove, and any go-ahead was for it.
-            dropStaged()
-        }
-
-        if let current, release.version > current {
-            pending = release
-            state = .available(release.version)
-            if userInitiated {
-                if await offer(release) == .install { await install(release, userInitiated: true) }
-            } else if autoInstall() {
-                // Download and verify now; the swap waits for a quiet moment.
-                await install(release, userInitiated: false)
-            }
-        } else {
+        // Superseded or withdrawn: the waiting copy is ours to remove, and any go-ahead was for it.
+        if let s = staged, s.version != release.version { dropStaged() }
+        guard let current, release.version > current else {
             pending = nil
             state = .upToDate
-            if userInitiated { prompts.inform("Trading Clock is up to date.", "You have \(current?.description ?? "this version"), and there is no newer release.") }
+            return .latest(nil)
         }
+        pending = release
+        state = staged != nil ? .ready(release.version) : .available(release.version)
+        return .latest(release)
+    }
+
+    /// Install, chosen on an offer or from the menu, for `version`. If the last successful check
+    /// is more than ten minutes old, it checks again first: the same version goes on, a changed
+    /// one is offered again, a withdrawn one is said to be gone, and a failed check says so and
+    /// installs nothing.
+    private func installChosen(_ version: AppVersion) async {
+        if !offerIsFresh {
+            guard case .latest(let latest) = await refresh(userInitiated: true) else { return }
+            guard let latest else { informGone(version); return }
+            if latest.version != version {
+                if await offer(latest) == .install { await installChosen(latest.version) }
+                return
+            }
+        }
+        if let s = staged, s.version == version { await commitIfAllowed(userInitiated: true); return }
+        guard let pending, pending.version == version else { informGone(version); return }
+        await install(pending, userInitiated: true)
     }
 
     /// Removes the waiting copy (only our own staging; see `UpdateInstaller.discard`).
@@ -349,15 +422,11 @@ final class Updater {
         guard !busy else { informBusy(); return }
         let offered = staged?.version ?? pending?.version
         if let shown, shown != offered {
-            guard let release = pending, release.version == offered else {
-                prompts.inform("Trading Clock \(shown) is no longer available.", "Choose Check for Updates… to look again.")
-                return
-            }
+            guard let release = pending, release.version == offered else { informGone(shown); return }
             guard await offer(release) == .install else { return }
         }
-        if staged != nil { await commitIfAllowed(userInitiated: true); return }
-        guard let pending else { return }
-        await install(pending, userInitiated: true)
+        guard let offered else { return }
+        await installChosen(offered)
     }
 
     /// Downloads, verifies and stages `release`, then commits it if allowed.
@@ -455,17 +524,25 @@ final class Updater {
         state = .installed(s.version)
         busy = false
         reopenIsAutomatic = automatic
+        swappedIn = (s, verified)
         reopenWaits = true
         reopenIfAllowed()
     }
 
     /// Reopens the new copy if the gate allows it now; otherwise the next tick tries again.
     /// Checked once more after the clean-up, right before the reopen is asked for: a sleep or a
-    /// clock jump during the swap could have brought a bell near.
+    /// clock jump during the swap could have brought a bell near. Then the copy at the app's
+    /// path must still be the one put there: if it was moved or replaced meanwhile, the clock
+    /// keeps running and says so, rather than quit into something else.
     private func reopenIfAllowed() {
         guard let installed, reopenWaits else { return }
         guard mayReopen(reopenIsAutomatic) else { return }
         reopenWaits = false
+        guard let swappedIn, backend.isInPlace(swappedIn.staged, verified: swappedIn.verified) else {
+            prompts.inform("Trading Clock \(installed) is installed.",
+                           "The app at \(swappedIn?.staged.installed.path ?? "its place") was moved or replaced since, so the clock didn't reopen. Quit Trading Clock, then open the copy you want to use.")
+            return
+        }
         NSLog("Trading Clock: installed %@, relaunching", installed.description)
         if !backend.relaunch() {
             // The new copy is in place but this process is still the old one.
@@ -478,7 +555,8 @@ final class Updater {
         state = .ready(s.version)
         if userInitiated {
             prompts.inform("Trading Clock \(s.version) will install shortly.",
-                           "No update installs within ten minutes of a bell, or during a simulation or the tour. This one goes in as soon as it can, and the clock reopens by itself.")
+                           "No update installs within ten minutes of a bell, or during a simulation or the tour. This one goes in as soon as it can, and the clock reopens by itself.",
+                           notice: .held)
         }
     }
 
@@ -590,6 +668,10 @@ final class LiveUpdateBackend: UpdateBackend {
         installer.discard(staged, committed: committed)
     }
 
+    func isInPlace(_ staged: UpdateInstaller.Staged, verified: UpdateInstaller.Verified) -> Bool {
+        UpdateInstaller.isInPlace(staged, verified: verified)
+    }
+
     func checkReplaceable() throws { try UpdateInstaller.checkTarget(target) }
     func relaunch() -> Bool { Updater.relaunch(app) }
 }
@@ -606,6 +688,8 @@ final class AlertPrompts: NSObject, UpdatePrompts {
         /// Buttons that act without closing the window (Release Notes), and what they do.
         let keepsOpen: Set<Int>
         let onKeepOpen: ((Int) -> Void)?
+        /// What a message is about; nil for an offer.
+        let notice: UpdateNotice?
     }
 
     private var shown: [ObjectIdentifier: Shown] = [:]
@@ -621,10 +705,20 @@ final class AlertPrompts: NSObject, UpdatePrompts {
     /// The windows on screen now.
     var windows: [NSWindow] { shown.values.map(\.alert.window) }
 
-    func inform(_ title: String, _ text: String) {
+    func inform(_ title: String, _ text: String, notice: UpdateNotice) {
         // One message at a time: a newer one replaces an older one.
-        for (key, s) in shown where s.alert.buttons.count == 1 { close(key, s, answer: 0) }
-        show(title, text, buttons: ["OK"]) { _ in }
+        for (key, s) in shown where s.notice != nil { close(key, s, answer: 0) }
+        show(title, text, buttons: ["OK"], notice: notice) { _ in }
+    }
+
+    func retire(_ notice: UpdateNotice) {
+        for (key, s) in shown where s.notice == notice { close(key, s, answer: 0) }
+    }
+
+    private static let dismissedAnswer = -1
+
+    func dismissOffer() {
+        for (key, s) in shown where s.notice == nil { close(key, s, answer: Self.dismissedAnswer) }
     }
 
     /// Install and Relaunch answers `.install`, Not Now (or Esc) `.later`. Release Notes opens
@@ -640,11 +734,15 @@ final class AlertPrompts: NSObject, UpdatePrompts {
                      self?.openPage(page)
                  }) { done.resume(returning: $0) }
         }
-        return answer == 0 ? .install : .later
+        switch answer {
+        case 0: return .install
+        case Self.dismissedAnswer: return .dismissed
+        default: return .later
+        }
     }
 
     private func show(_ title: String, _ text: String, buttons: [String], keepsOpen: Set<Int> = [],
-                      onKeepOpen: ((Int) -> Void)? = nil, answer: @escaping (Int) -> Void) {
+                      onKeepOpen: ((Int) -> Void)? = nil, notice: UpdateNotice? = nil, answer: @escaping (Int) -> Void) {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = text
@@ -657,7 +755,8 @@ final class AlertPrompts: NSObject, UpdatePrompts {
         // Esc (and ⌘.) answers "Not Now" on an offer, "OK" on a message.
         if buttons.count > 1 { alert.buttons[1].keyEquivalent = "\u{1b}" }
         alert.layout()
-        shown[ObjectIdentifier(alert.window)] = Shown(alert: alert, answer: answer, keepsOpen: keepsOpen, onKeepOpen: onKeepOpen)
+        shown[ObjectIdentifier(alert.window)] = Shown(alert: alert, answer: answer, keepsOpen: keepsOpen,
+                                                      onKeepOpen: onKeepOpen, notice: notice)
         present(alert.window)
     }
 

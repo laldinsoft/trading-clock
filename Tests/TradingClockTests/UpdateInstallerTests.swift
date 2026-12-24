@@ -427,6 +427,34 @@ final class UpdateInstallerTests: XCTestCase {
         XCTAssertThrowsError(try lenient.swap(s, verified: verified))
     }
 
+    /// QA (round 2 on #10): before quitting to reopen, the copy at the app's path must be the
+    /// folder that was swapped in, with our id and the new version. A real exchange passes; the
+    /// copy moved away, replaced by another folder, or changed in version fails.
+    func testTheSwappedInCopyIsCheckedBeforeTheReopen() throws {
+        for change in ["none", "moved", "replaced", "version"] {
+            let installed = try makeApp(in: "installed-\(change)", version: "0.3.0")
+            let s = try stage("0.4.0", over: installed, folder: "staging-\(change)")
+            let verified = try lenient.reverify(s)
+            try lenient.swap(s, verified: verified)
+            XCTAssertTrue(UpdateInstaller.isInPlace(s, verified: verified), "\(change): straight after the exchange")
+            switch change {
+            case "moved":
+                try fm.moveItem(at: installed, to: dir.appendingPathComponent("away-\(change).app"))
+            case "replaced":
+                try fm.moveItem(at: installed, to: dir.appendingPathComponent("away-\(change).app"))
+                let other = try makeApp(in: "other-\(change)", version: "0.4.0")
+                try fm.moveItem(at: other, to: installed)
+            case "version":
+                let plist = installed.appendingPathComponent("Contents/Info.plist")
+                let d = NSMutableDictionary(contentsOf: plist)!
+                d["CFBundleShortVersionString"] = "0.4.1"
+                d.write(to: plist, atomically: true)
+            default: break
+            }
+            XCTAssertEqual(UpdateInstaller.isInPlace(s, verified: verified), change == "none", change)
+        }
+    }
+
     func testTheRunningCopyIsOnlyTakenWhenItMatchesTheProcess() {
         // The test runner is no app bundle with our id, so there is no target, and a backend
         // without one refuses before downloading.

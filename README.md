@@ -89,7 +89,8 @@ The download is signed by Laldinsoft Ltd and notarized by Apple, so it opens nor
 
 ### Updates
 
-From 0.4.0, Trading Clock updates itself:
+From 0.4.0, Trading Clock updates itself. Copies from 0.4.0 to 0.6.0 install 0.7.0 with their older updater, which
+deletes the old copy and installs an update you choose at once. From 0.7.0 on:
 
 - It looks for a new version shortly after it starts and about once a day.
 - It installs a new version only if it is signed by Laldinsoft and notarized by Apple.
@@ -99,11 +100,8 @@ From 0.4.0, Trading Clock updates itself:
 - **Check for Updates…** in the menu checks at once. Settings ▸ Updates turns off automatic installs, or checks
   altogether.
 
-Copies from 0.4.0 to 0.6.0 install the next version with their older updater, which deletes the old copy and installs
-an update you choose at once. What follows holds from the version after 0.6.0 on.
-
 **When it checks.** About 30 seconds after the clock starts, then about once a day while it runs. A Mac that is asleep
-doesn't check, and nor does a copy with checking off. If a check fails while an update is waiting, the clock tries
+doesn't check, and nor does a copy with checking off. If a check fails while a downloaded update waits, the clock tries
 again every hour; with checking off, choose the update again from the menu.
 
 **What it checks.** The disk image must match the release's SHA-256 checksum and be signed by Laldinsoft. The app
@@ -117,7 +115,8 @@ the release names, newer than yours. It is checked again just before it goes in.
 - An update you choose goes in at once, during regular hours too. If a bell is near or a simulation or the tour is
   running, a window says it will install shortly, and it goes in as soon as it can, even with automatic installs off.
 - If a newer release comes out while an update waits, the newer one takes its place. A withdrawn release is dropped.
-- After a failed check, nothing installs by itself until a check succeeds. You can still install from the menu.
+- After a failed check, nothing installs by itself until a check succeeds.
+- Install on an offer over ten minutes old checks again first.
 - Quitting the clock removes an update that hasn't gone in yet, and forgets one you chose.
 
 **Not Now.** In the window that offers an update, **Not Now** holds back automatic installs of that version for a day,

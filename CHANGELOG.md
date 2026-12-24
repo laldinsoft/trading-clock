@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 — 2026-12-24
 
 ### Changes
 
-These change how this version installs the updates after it. This update itself goes in the old way.
+These change how 0.7.0 installs the updates after it. 0.7.0 itself goes in the old way.
 
 - **Updates you choose wait for the bells too.** If a bell is within ten minutes, or a simulation or the day tour is
   running, the update goes in as soon as it can and the clock reopens by itself, even with automatic installs off. It
@@ -17,7 +17,8 @@ These change how this version installs the updates after it. This update itself 
   Choosing Install ends it.
 - **The menu installs the version it shows.** If a newer one has come out since, the clock asks about that one first.
 - **Waiting updates stay current.** A newer release replaces one that is waiting, and a withdrawn one isn't installed.
-  After a failed check, nothing installs by itself until a check succeeds.
+  After a failed check, nothing installs by itself until a check succeeds. Install on an offer over ten minutes old
+  checks again first.
 - **If the clock can't reopen by itself** after an update, a window says so: quit it and open it again.
 
 ### Fixes
