@@ -158,7 +158,7 @@ struct SettingsView: View {
                     Spacer()
                     Button("Check now") { Task { await updater.check(userInitiated: true) } }.controlSize(.small)
                 }
-                Text("Checks this app's GitHub releases at launch and once a day. An automatic install waits until outside regular hours and at least ten minutes from any bell, then the clock reopens by itself. A new version installs only if it is signed by Laldinsoft and notarized by Apple.")
+                Text("Looks for a new version on GitHub at launch and once a day. No update installs within ten minutes of a bell or during a simulation or the tour. Automatic ones also wait until outside regular hours. Then the clock reopens by itself. Only versions signed by Laldinsoft and notarized by Apple install.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

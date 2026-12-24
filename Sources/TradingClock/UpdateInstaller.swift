@@ -16,6 +16,8 @@ import TradingClockCore
 ///   a notarization ticket, has this bundle id, and is sealed intact (every file);
 /// - Gatekeeper accepts it (`spctl --assess`);
 /// - its version is the one the release announced, and newer than the running one.
+///
+/// Ported from Curtain's updater after its QA (Curtain 0.4.0), with Trading Clock's names.
 struct UpdateInstaller: Sendable {
     static let teamID = "A8F2K75G7M"
     static let bundleID = "com.laldinsoft.trading-clock"
@@ -40,6 +42,7 @@ struct UpdateInstaller: Sendable {
         case notAnAppBundle(String)
         case translocated
         case notWritable(String)
+        case checkFailed(String)
         case download(String)
         case tooLarge(String)
         case badChecksumFile
@@ -54,6 +57,9 @@ struct UpdateInstaller: Sendable {
         case notNewer(String)
         case swapUnsupported(String)
         case replaceFailed(String)
+        case notTheRunningCopy
+        case targetChanged(String)
+        case newerInPlace(String)
 
         var errorDescription: String? {
             switch self {
@@ -61,6 +67,7 @@ struct UpdateInstaller: Sendable {
             case .translocated:
                 return "macOS is running Trading Clock from a temporary read-only copy. Move it to Applications (or any folder), open it from there, and check again."
             case .notWritable(let folder): return "Trading Clock can't replace itself in \(folder): you don't have permission to change that folder."
+            case .checkFailed(let why): return "Couldn't read the latest release: \(why)"
             case .download(let why): return "The download failed: \(why)"
             case .tooLarge(let what): return "The download was larger than an update can be (\(what)), so it was stopped."
             case .badChecksumFile: return "The release's checksum file couldn't be read."
@@ -76,7 +83,55 @@ struct UpdateInstaller: Sendable {
             case .swapUnsupported(let folder):
                 return "The disk holding \(folder) can't swap apps in one step, so Trading Clock left this copy as it was. Download the new version from GitHub and replace the app by hand."
             case .replaceFailed(let why): return "The new version couldn't be put in place, so this copy was left as it was: \(why)"
+            case .notTheRunningCopy:
+                return "The Trading Clock app on disk isn't the one that is running, so it wasn't updated. Quit Trading Clock and open it again, or download the new version from GitHub and replace the app by hand."
+            case .targetChanged(let p):
+                return "The Trading Clock app at \(p) was moved or replaced after Trading Clock started, so it was left as it is. Quit Trading Clock and open it again, or download the new version from GitHub and replace the app by hand."
+            case .newerInPlace(let v):
+                return "Trading Clock \(v) is already in place, so nothing was installed. Quit Trading Clock and open it again to use it."
             }
+        }
+    }
+
+    /// The copy an update replaces: the bundle this process was started from, as it was at
+    /// launch. A cheap check, not a fingerprint: nothing is ever deleted on the strength of
+    /// it (whatever comes out of the exchange goes to the Trash), so it only has to catch a
+    /// copy that was moved, replaced or updated by hand since launch.
+    struct Target: Sendable, Equatable {
+        let url: URL
+        /// Volume and inode of the bundle directory.
+        let device: UInt64
+        let inode: UInt64
+        /// The version this process is running.
+        let version: AppVersion
+
+        /// The bundle at `url`, if it is a directory with our bundle id and `version`.
+        static func capture(_ url: URL, version: AppVersion?) -> Target? {
+            guard let version, let found = Found.at(url), found.bundleID == UpdateInstaller.bundleID,
+                  found.version == version else { return nil }
+            return Target(url: url, device: found.device, inode: found.inode, version: version)
+        }
+
+        /// The running app's own bundle.
+        static func running(_ bundle: Bundle = .main) -> Target? {
+            capture(bundle.bundleURL, version: AppVersion(bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""))
+        }
+    }
+
+    /// What is at a path now: a stat and the Info.plist, nothing more.
+    struct Found {
+        let device: UInt64
+        let inode: UInt64
+        let bundleID: String?
+        let version: AppVersion?
+
+        static func at(_ url: URL) -> Found? {
+            var st = stat()
+            guard lstat(url.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else { return nil }
+            let info = NSDictionary(contentsOf: url.appendingPathComponent("Contents/Info.plist")) as? [String: Any]
+            return Found(device: UInt64(bitPattern: Int64(st.st_dev)), inode: UInt64(st.st_ino),
+                         bundleID: info?["CFBundleIdentifier"] as? String,
+                         version: (info?["CFBundleShortVersionString"] as? String).flatMap(AppVersion.init))
         }
     }
 
@@ -85,10 +140,23 @@ struct UpdateInstaller: Sendable {
         let version: AppVersion
         /// The verified app, on the installed app's own volume.
         let app: URL
-        /// The folder holding it, removed by `discard`.
+        /// The private folder holding it, made by `prepare`.
         let folder: URL
-        let installed: URL
+        /// The copy it replaces.
+        let target: Target
         let current: AppVersion?
+
+        var installed: URL { target.url }
+    }
+
+    /// What `discard` did.
+    enum Cleanup: Equatable, Sendable {
+        /// The staging folder is gone (nothing had been exchanged).
+        case removed
+        /// What came out of the exchange is in the Trash, at this path if macOS said.
+        case trashed(URL?)
+        /// Something couldn't be moved or removed and is still at this path.
+        case left(URL, String)
     }
 
     var appRequirement = Self.appRequirement()
@@ -108,8 +176,28 @@ struct UpdateInstaller: Sendable {
     var exchange: @Sendable (String, String) -> Int32 = { a, b in
         renamex_np(a, b, UInt32(RENAME_SWAP)) == 0 ? 0 : errno
     }
+    /// Moves an item to the user's Trash; tests replace it with a folder of their own.
+    var trash: @Sendable (URL) throws -> URL? = { url in
+        var out: NSURL?
+        try FileManager.default.trashItem(at: url, resultingItemURL: &out)
+        return out as URL?
+    }
 
     // MARK: Steps
+
+    /// The copy at the target's path must still be the one that is running: the same
+    /// directory (volume and inode), our bundle id and the version we run. A stat and a plist
+    /// read, so it is quick enough to run straight before the exchange.
+    static func checkTarget(_ target: Target?) throws {
+        guard let target else { throw Failure.notTheRunningCopy }
+        guard let now = Found.at(target.url) else { throw Failure.targetChanged(target.url.path) }
+        if let v = now.version, v > target.version, now.bundleID == bundleID {
+            throw Failure.newerInPlace(v.description)
+        }
+        guard now.device == target.device, now.inode == target.inode, now.bundleID == bundleID,
+              now.version == target.version else { throw Failure.targetChanged(target.url.path) }
+        try checkReplaceable(target.url)
+    }
 
     /// Fails early, before any download, when the running copy can't be replaced.
     static func checkReplaceable(_ app: URL) throws {
@@ -122,9 +210,15 @@ struct UpdateInstaller: Sendable {
         }
     }
 
-    /// Fetches the latest release's description.
+    /// Fetches the latest release's description. A transfer failure here is the check's, not a
+    /// download's, and says so.
     func fetchRelease(from feed: URL) async throws -> ReleaseInfo {
-        let data = try await fetch(feed, limit: UpdateLimits.feedBytes, accept: "application/vnd.github+json")
+        let data: Data
+        do {
+            data = try await fetch(feed, limit: UpdateLimits.feedBytes, accept: "application/vnd.github+json")
+        } catch Failure.download(let why) {
+            throw Failure.checkFailed(why)
+        }
         return try UpdateFeed.parse(data, allowFileAssets: allowsFileURLs)
     }
 
@@ -195,8 +289,10 @@ struct UpdateInstaller: Sendable {
 
     /// Download, check and stage. The installed app is not touched. On failure nothing is
     /// left behind; on success the caller must `commit` or `discard` the result.
-    func prepare(_ release: ReleaseInfo, over installed: URL, current: AppVersion?) async throws -> Staged {
+    func prepare(_ release: ReleaseInfo, over target: Target, current: AppVersion?) async throws -> Staged {
         if let current, !(release.version > current) { throw Failure.notNewer(release.version.description) }
+        try Self.checkTarget(target)
+        let installed = target.url
         let fm = FileManager.default
         let work = fm.temporaryDirectory.appendingPathComponent("\(Self.workPrefix)\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
@@ -213,30 +309,49 @@ struct UpdateInstaller: Sendable {
         do {
             let app = try extractApp(from: dmg, into: folder)
             try verify(app: app, announced: release.version, current: current)
-            return Staged(version: release.version, app: app, folder: folder, installed: installed, current: current)
+            return Staged(version: release.version, app: app, folder: folder, target: target, current: current)
         } catch {
-            try? fm.removeItem(at: folder)
+            do { try fm.removeItem(at: folder) } catch let removal {
+                NSLog("Trading Clock: couldn't remove the update's staging folder %@: %@", folder.path, removal.localizedDescription)
+            }
             throw error
         }
     }
 
     /// Checks the staged app again: time has passed since `prepare`. This can take a
     /// second or more (`spctl` runs), so it comes *before* the final go-ahead, and
-    /// `swap` after it does nothing but the exchange.
-    func reverify(_ staged: Staged) throws {
+    /// `swap` after it does nothing but the exchange. Returns the staged folder's volume and
+    /// inode, the same before and after the check, so `swap` can refuse any other folder.
+    func reverify(_ staged: Staged) throws -> Verified {
+        guard let before = Verified.of(staged.app) else { throw Failure.untrustedApp("the staged copy is missing") }
         try verify(app: staged.app, announced: staged.version, current: staged.current)
+        guard Verified.of(staged.app) == before else { throw Failure.untrustedApp("the staged copy changed") }
+        return before
     }
 
-    /// Re-verify, then swap: a manual install, which has no quiet-time gate in between.
+    /// The staged folder as verified: its volume and inode.
+    struct Verified: Sendable, Equatable {
+        let device: UInt64
+        let inode: UInt64
+
+        /// Nil unless `url` is a directory (not a link).
+        static func of(_ url: URL) -> Verified? {
+            Found.at(url).map { Verified(device: $0.device, inode: $0.inode) }
+        }
+    }
+
+    /// Re-verify, then swap, with no gate in between (tests and tools; the app goes through
+    /// `Updater.commitIfAllowed`, which checks the clock's gate between the two).
     func commit(_ staged: Staged) throws {
-        try reverify(staged)
-        try swap(staged)
+        try swap(staged, verified: try reverify(staged))
     }
 
-    /// Exchanges the staged app with the installed one in a single rename. Quick: one
-    /// `access` check and one system call.
-    func swap(_ staged: Staged) throws {
-        try Self.checkReplaceable(staged.installed)
+    /// Exchanges the staged app with the installed one in a single rename. Quick: the staged
+    /// folder must still be the one `reverify` checked (a stat), the target passes the cheap
+    /// check (a stat and a plist read), then one system call. Anything else is refused untouched.
+    func swap(_ staged: Staged, verified: Verified) throws {
+        guard Verified.of(staged.app) == verified else { throw Failure.untrustedApp("the staged copy changed") }
+        try Self.checkTarget(staged.target)
         let status = exchange(staged.app.path, staged.installed.path)
         guard status == 0 else {
             // A failed exchange moved nothing: the installed app is where it was.
@@ -247,15 +362,45 @@ struct UpdateInstaller: Sendable {
         }
     }
 
-    /// Removes the staging folder. After a successful commit it holds the old copy; it is
-    /// only removed once the new app is confirmed in place, so nothing that could be the
-    /// only copy is ever deleted.
-    static func discard(_ staged: Staged, committed: Bool) {
-        if committed {
-            let info = NSDictionary(contentsOf: staged.installed.appendingPathComponent("Contents/Info.plist")) as? [String: Any]
-            guard (info?["CFBundleShortVersionString"] as? String).flatMap(AppVersion.init) == staged.version else { return }
+    /// After the exchange: the folder at the app's path is the one that was verified and swapped
+    /// in (the exchange moves folders, so its volume and inode travel with it), with our bundle
+    /// id and the new version. A stat and a plist read.
+    static func isInPlace(_ staged: Staged, verified: Verified) -> Bool {
+        guard let now = Found.at(staged.installed) else { return false }
+        return now.device == verified.device && now.inode == verified.inode
+            && now.bundleID == bundleID && now.version == staged.version
+    }
+
+    /// Cleans up after an update:
+    /// - after a successful exchange, whatever came out of it (normally the old copy) goes to
+    ///   the Trash, never deleted, then the emptied staging folder is removed. If the Trash
+    ///   refuses, it stays where it is and `.left` says where;
+    /// - otherwise nothing was exchanged: the staging folder is ours (`prepare` made it in
+    ///   the system's item-replacement directory) and is removed whole. A failure is `.left`.
+    @discardableResult
+    func discard(_ staged: Staged, committed: Bool) -> Cleanup {
+        let fm = FileManager.default
+        guard committed else {
+            do { try fm.removeItem(at: staged.folder); return .removed } catch {
+                NSLog("Trading Clock: couldn't remove the update's staging folder %@: %@", staged.folder.path, error.localizedDescription)
+                return .left(staged.folder, error.localizedDescription)
+            }
         }
-        try? FileManager.default.removeItem(at: staged.folder)
+        var outcome = Cleanup.removed
+        var st = stat()
+        if lstat(staged.app.path, &st) == 0 {
+            do { outcome = .trashed(try trash(staged.app)) } catch {
+                NSLog("Trading Clock: the previous copy is still at %@: %@", staged.app.path, error.localizedDescription)
+                return .left(staged.app, error.localizedDescription)
+            }
+        } else if errno != ENOENT {
+            // Can't tell whether it is there: keep the path rather than call it clean.
+            let why = String(cString: strerror(errno))
+            NSLog("Trading Clock: the previous copy may still be at %@: %@", staged.app.path, why)
+            return .left(staged.app, why)
+        }
+        rmdir(staged.folder.path)  // only if empty
+        return outcome
     }
 
     /// The prefix of the download folders `prepare` makes in the temporary directory.
@@ -300,7 +445,7 @@ struct UpdateInstaller: Sendable {
         if let accept { request.setValue(accept, forHTTPHeaderField: "Accept") }
         let name = url.lastPathComponent
         do {
-            let (bytes, response) = try await Self.session.bytes(for: request, delegate: RedirectPolicy(files: allowsFileURLs))
+            let (bytes, response) = try await Self.session.bytes(for: request, delegate: RedirectPolicy())
             if let http = response as? HTTPURLResponse, http.statusCode != 200 {
                 throw Failure.download("\(name): HTTP \(http.statusCode)")
             }
@@ -347,8 +492,6 @@ struct UpdateInstaller: Sendable {
 
     /// GitHub's asset links redirect to its download host; any redirect must stay `https`.
     private final class RedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable {
-        let files: Bool
-        init(files: Bool) { self.files = files }
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest) async -> URLRequest? {
             guard let url = request.url, UpdateInstaller.allowed(url, files: false) else { return nil }

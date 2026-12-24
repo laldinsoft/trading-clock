@@ -7,15 +7,23 @@ on:
 
 jobs:
   test-and-build:
-    runs-on: macos-15
+    # The same runner as the Release workflow, so CI tests what a release is built with.
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
       - name: Check shell syntax
-        run: bash -n scripts/*.sh sounds/*.sh
+        # One file per call: `bash -n a.sh b.sh` checks only a.sh.
+        run: for f in scripts/*.sh sounds/*.sh; do bash -n "$f" || exit 1; done
       - name: Unit tests
         run: swift test
       - name: Build universal app
         run: ./scripts/build.sh
+      - name: Check it still runs on Intel and Apple Silicon
+        # One architecture at a time: newer Xcode's lipo takes exactly one per call.
+        run: |
+          for arch in arm64 x86_64; do
+            lipo "dist/Trading Clock.app/Contents/MacOS/TradingClock" -verify_arch "$arch"
+          done
       - name: Render layout snapshots
         run: |
           mkdir -p snapshots

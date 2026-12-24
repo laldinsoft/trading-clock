@@ -145,6 +145,22 @@ final class UpdateFeedTests: XCTestCase {
         XCTAssertTrue(UpdateTiming.isQuiet(at: t, calendar: cal, otherBells: [t.addingTimeInterval(11 * 60)]))
     }
 
+    /// A click needs only to be clear of bells: regular hours are fine, a bell either side isn't.
+    func testClearOfBellsIgnoresRegularHours() {
+        let cal = NYSECalendar(), wed = Day(2026, 12, 2)
+        func clear(_ h: Int, _ m: Int, _ s: Int = 0) -> Bool {
+            UpdateTiming.isClearOfBells(at: wed.at(hour: h, minute: m, second: s), calendar: cal)
+        }
+        XCTAssertTrue(clear(12, 0), "regular hours, no bell near")
+        XCTAssertFalse(UpdateTiming.isQuiet(at: wed.at(hour: 12, minute: 0), calendar: cal))
+        XCTAssertFalse(clear(9, 21), "the open is 9 minutes away")
+        XCTAssertTrue(clear(9, 19, 59))
+        XCTAssertFalse(clear(16, 9, 59), "just after the close")
+        XCTAssertTrue(clear(16, 10, 1))
+        let t = wed.at(hour: 12, minute: 0)
+        XCTAssertFalse(UpdateTiming.isClearOfBells(at: t, calendar: cal, otherBells: [t.addingTimeInterval(9 * 60)]), "an alert of the user's")
+    }
+
     func testDailyCheck() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         XCTAssertTrue(UpdateTiming.checkIsDue(last: nil, now: now))
