@@ -42,6 +42,7 @@ struct UpdateInstaller: Sendable {
         case notAnAppBundle(String)
         case translocated
         case notWritable(String)
+        case checkFailed(String)
         case download(String)
         case tooLarge(String)
         case badChecksumFile
@@ -66,6 +67,7 @@ struct UpdateInstaller: Sendable {
             case .translocated:
                 return "macOS is running Trading Clock from a temporary read-only copy. Move it to Applications (or any folder), open it from there, and check again."
             case .notWritable(let folder): return "Trading Clock can't replace itself in \(folder): you don't have permission to change that folder."
+            case .checkFailed(let why): return "Couldn't read the latest release: \(why)"
             case .download(let why): return "The download failed: \(why)"
             case .tooLarge(let what): return "The download was larger than an update can be (\(what)), so it was stopped."
             case .badChecksumFile: return "The release's checksum file couldn't be read."
@@ -208,9 +210,15 @@ struct UpdateInstaller: Sendable {
         }
     }
 
-    /// Fetches the latest release's description.
+    /// Fetches the latest release's description. A transfer failure here is the check's, not a
+    /// download's, and says so.
     func fetchRelease(from feed: URL) async throws -> ReleaseInfo {
-        let data = try await fetch(feed, limit: UpdateLimits.feedBytes, accept: "application/vnd.github+json")
+        let data: Data
+        do {
+            data = try await fetch(feed, limit: UpdateLimits.feedBytes, accept: "application/vnd.github+json")
+        } catch Failure.download(let why) {
+            throw Failure.checkFailed(why)
+        }
         return try UpdateFeed.parse(data, allowFileAssets: allowsFileURLs)
     }
 

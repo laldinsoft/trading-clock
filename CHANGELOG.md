@@ -4,19 +4,28 @@
 
 ### Changes
 
-- **Safer updates.** The copy an update replaces now goes to the Trash instead of being deleted, and an update
-  replaces only the copy that is running: if it was moved or replaced since the clock started, nothing is
-  replaced. If the Trash refuses the old copy, Settings ▸ Updates says where it was left.
-- **Never near a bell, for any install.** An install you choose now also waits while a bell is within ten minutes,
-  or a simulation or the day tour is running, and goes in as soon as they are over, even with automatic installs
-  off. It still goes in during regular hours; only automatic installs wait for those to end.
-- **Not Now lasts a day.** It holds back automatic installs of that version for a day, also after the clock
-  restarts, and cancels an install you chose earlier. Choosing Install for that version ends it.
-- **The menu installs the version it names.** If a newer one has appeared since the menu was drawn, it asks about
-  that one first.
-- **Checks keep running while an update waits.** A newer release replaces the waiting one, and a withdrawn one is
-  dropped. After a failed check, nothing installs by itself until a check succeeds; it is tried again hourly.
-- **If the clock can't reopen by itself** after an update, it says so and asks you to quit and open it again.
+These change how this version installs the updates after it. This update itself goes in the old way.
+
+- **Updates you choose wait for the bells too.** If a bell is within ten minutes, or a simulation or the day tour is
+  running, the update goes in as soon as it can and the clock reopens by itself, even with automatic installs off. It
+  still installs during regular hours; only automatic updates wait for them to end.
+- **The old copy goes to the Trash.** An update no longer deletes the version it replaces. If the Trash refuses it,
+  Settings ▸ Updates says where it is.
+- **Only the copy you opened is updated.** If the app was moved or replaced after the clock started, the update stops
+  and changes nothing.
+- **Not Now lasts a day.** Not Now holds back automatic installs of that version for a day, even after a restart.
+  Choosing Install ends it.
+- **The menu installs the version it shows.** If a newer one has come out since, the clock asks about that one first.
+- **Waiting updates stay current.** A newer release replaces one that is waiting, and a withdrawn one isn't installed.
+  After a failed check, nothing installs by itself until a check succeeds.
+- **If the clock can't reopen by itself** after an update, a window says so: quit it and open it again.
+
+### Fixes
+
+- **Update windows no longer stop the clock.** While one was open, the clock didn't tick and a bell could be late or
+  missed. Now the clock keeps time with any of them open.
+- **Release Notes leaves the offer open,** so you can still choose Install or Not Now after reading.
+- **A failed check says it was the check**, not a failed download.
 
 ## 0.6.0 — 2026-12-23
 

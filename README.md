@@ -89,14 +89,50 @@ The download is signed by Laldinsoft Ltd and notarized by Apple, so it opens nor
 
 ### Updates
 
-From 0.4.0, Trading Clock updates itself. It checks this repository's latest release about 30 seconds after it starts and then about once a day while it runs (a Mac that is asleep, or a copy with checking off, doesn't check), and downloads a new version when there is one. The new version goes in only if its checksum matches, it is signed by Laldinsoft and notarized by Apple, and it is newer than the copy that is running. It then takes that copy's place in one step, the old copy goes to the Trash (never deleted), and the clock reopens. If the Trash refuses it, the update line in Settings ▸ Updates says where it was left. If the copy was moved or replaced since the clock started, if its folder can't be changed, or if its disk can't swap two folders in one step, nothing is replaced: quit and reopen Trading Clock, or download the new version and replace the app by hand.
+From 0.4.0, Trading Clock updates itself:
 
-**What waits.** An update never installs or reopens the clock during a simulation or the day tour, or within ten minutes of any bell (heads-ups and your own alerts included). Checking, downloading and verifying can still happen then.
-- An automatic install also waits until outside regular hours, and until the latest check has succeeded and still offers that version.
-- An install you choose goes in as soon as it is downloaded and verified, during regular hours too. If a bell is near or a simulation or the tour is running, it waits until they are over, even with automatic installs off.
-- **Not Now** cancels an install you chose earlier, and holds back automatic installs of that version for a day, also after the clock restarts. Choosing Install for that version ends it.
+- It looks for a new version shortly after it starts and about once a day.
+- It installs a new version only if it is signed by Laldinsoft and notarized by Apple.
+- Automatic updates install outside regular hours. No update installs within ten minutes of a bell, or during a
+  simulation or the day tour.
+- The clock then reopens by itself, and the old copy goes to the Trash.
+- **Check for Updates…** in the menu checks at once. Settings ▸ Updates turns off automatic installs, or checks
+  altogether.
 
-**Check for Updates…** in the menu checks at once. Settings ▸ Updates turns off automatic checking, or only automatic installing; with installing off, a new version waits in the menu as **Install X.Y.Z and Relaunch**, which installs exactly the version it names (if a newer one has appeared since, it asks about that one first).
+Copies from 0.4.0 to 0.6.0 install the next version with their older updater, which deletes the old copy and installs
+an update you choose at once. What follows holds from the version after 0.6.0 on.
+
+**When it checks.** About 30 seconds after the clock starts, then about once a day while it runs. A Mac that is asleep
+doesn't check, and nor does a copy with checking off. If a check fails while an update is waiting, the clock tries
+again every hour; with checking off, choose the update again from the menu.
+
+**What it checks.** The disk image must match the release's SHA-256 checksum and be signed by Laldinsoft. The app
+inside must be signed with Laldinsoft's Developer ID, notarized by Apple and accepted by Gatekeeper, and be the version
+the release names, newer than yours. It is checked again just before it goes in.
+
+**When it installs.**
+- Within ten minutes of any bell, before or after (heads-ups and your own alerts count), and during a simulation or
+  the day tour, nothing installs and the clock doesn't reopen. Checks and downloads still go ahead.
+- An automatic update also waits until outside regular hours.
+- An update you choose goes in at once, during regular hours too. If a bell is near or a simulation or the tour is
+  running, a window says it will install shortly, and it goes in as soon as it can, even with automatic installs off.
+- If a newer release comes out while an update waits, the newer one takes its place. A withdrawn release is dropped.
+- After a failed check, nothing installs by itself until a check succeeds. You can still install from the menu.
+- Quitting the clock removes an update that hasn't gone in yet, and forgets one you chose.
+
+**Not Now.** In the window that offers an update, **Not Now** holds back automatic installs of that version for a day,
+even if the clock restarts, and cancels an install you chose earlier. Choosing Install for that version ends the hold.
+
+**From the menu.** A new version also shows in the menu as **Install X.Y.Z and Relaunch**; with automatic installs
+off, that is where it waits. The item installs exactly the version it names. If a newer one has come out since, the
+clock asks about that one first.
+
+**If the old copy stays.** If the Trash refuses the old copy, Settings ▸ Updates says where it was left. If the clock
+can't reopen by itself, a window says so: quit Trading Clock and open it again.
+
+**When nothing is replaced.** If the app was moved or replaced after the clock started, macOS runs it from a temporary
+read-only copy, its folder can't be changed or its disk can't swap two apps in one step, the update stops, your copy
+is left as it is, and Settings ▸ Updates says why and what to do.
 
 Version 0.3.0 and earlier have no updater: download the new version once, by hand, and replace the app in Applications.
 

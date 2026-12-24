@@ -443,8 +443,10 @@ final class HeldInstallTests: XCTestCase {
         defer { UserDefaults(suiteName: suite)!.removePersistentDomain(forName: suite) }
         let u = Updater(backend: b, prompts: p, current: AppVersion("0.3.0"), defaults: UserDefaults(suiteName: suite)!,
                         autoCheck: { true }, autoInstall: { true },
-                        canAct: { Updater.mayRelaunch(at: now, model: model, options: options, automatic: false) },
-                        isQuiet: { Updater.mayRelaunch(at: now, model: model, options: options, automatic: true) })
+                        canAct: { Updater.mayRelaunch(at: now, model: model, options: options, automatic: false,
+                                                      spare: UpdateTiming.restartSpare) },
+                        isQuiet: { Updater.mayRelaunch(at: now, model: model, options: options, automatic: true,
+                                                       spare: UpdateTiming.restartSpare) })
         u.now = { now }
         b.holdReverify = true
         let check = Task { await u.check(userInitiated: false) }

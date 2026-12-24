@@ -91,12 +91,17 @@ final class FakePrompts: UpdatePrompts {
     var offers = 0
     /// Runs while the offer is "on screen", before it answers.
     var whileOffered: (() -> Void)?
+    /// Keep an offer on screen until `answer`.
+    var holdOffer = false
+    private(set) var offerHold: CheckedContinuation<OfferAnswer, Never>?
     func inform(_ title: String, _ text: String) { informed.append(title) }
-    func offer(_ release: ReleaseInfo, current: AppVersion?) -> OfferAnswer {
+    func offer(_ release: ReleaseInfo, current: AppVersion?) async -> OfferAnswer {
         offers += 1
         whileOffered?()
+        if holdOffer { return await withCheckedContinuation { offerHold = $0 } }
         return accepts ? .install : .later
     }
+    func answer(_ a: OfferAnswer) { let c = offerHold; offerHold = nil; c?.resume(returning: a) }
 }
 
 /// The clock as the updater sees it: a simulation, the tour, a bell within ten minutes, regular hours.

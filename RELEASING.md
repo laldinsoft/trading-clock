@@ -41,9 +41,13 @@ updater must not offer.
 updater, which checks the same names, bundle id and team, and does not look at
 `LSMinimumSystemVersion`. A release must keep all of these, and must not raise
 the minimum system (macOS 14) without a decision: an older copy on macOS 14
-would install an app that can't open.
+would install an app that can't open. That earlier updater also has fewer
+protections than the list below: it doesn't check that the running copy is still
+the one at its path, it installs a clicked update at once whatever the time,
+and it deletes the copy it replaces. The release after 0.6.0 is installed that
+way; what follows holds for the copies from that release on.
 
-**What every installed copy checks (the code).** It reads `releases/latest`
+**What installed copies check, from the release after 0.6.0 (the code).** It reads `releases/latest`
 (GitHub leaves out drafts and pre-releases, and the app refuses them too) and
 acts only if:
 
@@ -66,7 +70,8 @@ swap the old copy goes to the Trash; nothing is ever deleted.
 **When it reaches users.** A running copy with both switches on reads the feed
 about 30 seconds after it starts and then about once a day. It downloads the
 release then, and installs it outside regular hours, at least ten minutes from
-any bell, and not during a simulation or the tour. Copies that aren't running,
+any bell (eleven before one, so the reopen is clear too), and not during a
+simulation or the tour. Copies that aren't running,
 are asleep or have checking off get it later or not at all.
 
 A debug build (`swift build`, not `make build`) takes `--update-feed <file>`, a
