@@ -146,26 +146,30 @@ final class CandleCloseLookTests: XCTestCase {
 
     /// Hosts the candle in an offscreen window for a second and counts the frames its light
     /// is worked out for, with no model ticks: only the blink and the ease ask for any.
-    /// (Reduce Motion can't be set from a test: SwiftUI's value is read-only. The timeline
-    /// pauses on `CandleLight.animates`, which `CandleLightTests` checks with it on.)
-    private func frames(_ moment: CandleMoment, easeFrom: Date? = nil) -> Int {
-        _ = NSApplication.shared
-        let c = CandleClock.candle(at: wed.at(hour: 11, minute: 9, second: 55), calendar: NYSECalendar(), minutes: 5)
-        let block = CandleBlock(candle: c, slot: .stacked, d: 94, phase: .regular, localTime: "00:00", simulating: false,
-                                moment: moment, tickedAt: Date(), easeFrom: easeFrom)
-        let host = NSHostingView(rootView: block)
-        let w = NSWindow(contentRect: NSRect(x: -5000, y: -5000, width: 300, height: 120), styleMask: .borderless,
-                         backing: .buffered, defer: false)
-        w.isReleasedWhenClosed = false
-        w.contentView = host
-        host.layoutSubtreeIfNeeded()
-        // Let the first layout settle, then count.
+    /// What one live candle is told, as the model would tell it tick by tick.
+    @Observable final class Feed {
+        var moment: CandleMoment = .closing
+        var tickedAt = Date()
+        var easeFrom: Date?
+    }
+
+    struct Fed: View {
+        let feed: Feed
+        let candle: LiveCandle
+        var body: some View {
+            CandleBlock(candle: candle, slot: .stacked, d: 94, phase: .regular, localTime: "00:00", simulating: false,
+                        moment: feed.moment, tickedAt: feed.tickedAt, easeFrom: feed.easeFrom)
+        }
+    }
+
+    /// Frames in one second after the feed changes (a short settle first, so the change's
+    /// own redraw isn't counted).
+    private func frames(after change: () -> Void) -> Int {
+        change()
         pump(0.2)
         CandleLightFrames.count = 0
         pump(1.0)
-        let n = CandleLightFrames.count
-        w.close()
-        return n
+        return CandleLightFrames.count
     }
 
     private func pump(_ seconds: TimeInterval) {
@@ -178,13 +182,31 @@ final class CandleCloseLookTests: XCTestCase {
         }
     }
 
-    func testTheBlinkCostsNothingBetweenCloses() {
-        XCTAssertEqual(frames(.running), 0, "running: drawn by the tick only")
-        XCTAssertEqual(frames(.justClosed), 0, "just closed is steady")
-        XCTAssertEqual(frames(.resting), 0)
-        let blinking = frames(.closing)
+    /// One live candle in an offscreen window, taken through the states as the model would:
+    /// frames run only while it blinks or eases back, and stop when that ends.
+    /// (Reduce Motion can't be set from a test: SwiftUI's value is read-only. The timeline
+    /// pauses on `CandleLight.animates`, which `CandleLightTests` checks with it on.)
+    func testTheBlinkCostsNothingBetweenCloses() throws {
+        _ = NSApplication.shared
+        let feed = Feed()
+        let c = CandleClock.candle(at: wed.at(hour: 11, minute: 9, second: 55), calendar: NYSECalendar(), minutes: 5)
+        let w = NSWindow(contentRect: NSRect(x: -5000, y: -5000, width: 300, height: 120), styleMask: .borderless,
+                         backing: .buffered, defer: false)
+        w.isReleasedWhenClosed = false
+        w.contentView = NSHostingView(rootView: Fed(feed: feed, candle: c))
+        defer { w.contentView = nil; w.close() }
+
+        // The control first: without a display (CI's runners) no frames run at all, and
+        // the zeros below would prove nothing.
+        let blinking = frames { feed.moment = .closing; feed.tickedAt = Date() }
+        try XCTSkipIf(blinking == 0, "No display link on this machine: frames can't be counted here")
         XCTAssertGreaterThan(blinking, 30, "the blink runs at the display's rate (\(blinking) frames in 1 s)")
-        XCTAssertGreaterThan(frames(.running, easeFrom: Date()), 10, "the ease back")
+        XCTAssertEqual(frames { feed.moment = .justClosed }, 0, "just closed is steady: the blink's frames stop")
+        XCTAssertGreaterThan(frames { feed.moment = .running; feed.easeFrom = Date() }, 10, "the ease back")
+        XCTAssertEqual(frames { feed.easeFrom = nil; feed.tickedAt = Date() }, 0, "running: drawn by the tick only")
+        XCTAssertEqual(frames { feed.moment = .resting }, 0)
+        XCTAssertGreaterThan(frames { feed.moment = .closing; feed.tickedAt = Date() }, 30, "and blinks again at the next close")
+        XCTAssertEqual(frames { feed.moment = .running }, 0, "a jump out of closing stops it too")
     }
 
     // MARK: Snapshots
