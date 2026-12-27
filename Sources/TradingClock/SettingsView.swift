@@ -38,6 +38,12 @@ struct SettingsView: View {
                 Picker("Timeframe", selection: $settings.candleMinutes) {
                     ForEach(Candle.choices, id: \.self) { m in Text(m == 60 ? "1 hour" : "\(m) min").tag(m) }
                 }
+                Picker(CandleWords.openTitle, selection: $settings.openCandleMinutes) {
+                    Text(CandleWords.openOff).tag(0)
+                    ForEach(OpenTimeframe.choices, id: \.self) { m in Text("\(m) min").tag(m) }
+                }
+                Text(CandleWords.openCaption)
+                    .font(.caption).foregroundStyle(.secondary)
                 Picker("Hourly candles start", selection: $settings.hourlyAlignment) {
                     Text("On the hour").tag(HourlyAlignment.clockHour)
                     Text("At 09:30").tag(HourlyAlignment.sessionOpen)
@@ -171,6 +177,10 @@ struct SettingsView: View {
 enum CandleWords {
     static let switchTitle = "Show a candle timer beside the clock"
     static let switchCaption = "It fills as the current candle runs and counts down to its close. It tracks time, not prices."
+    // Draft (apps, 27 Dec); the writer may revise.
+    static let openTitle = "Timeframe at the open"
+    static let openOff = "Off"
+    static let openCaption = "From 09:30 to 09:45 on trading days, the candle timer and the tick use this timeframe. A candle still running at 09:45 finishes first."
     static let hourlyCaption = "On the hour: 09:00, 10:00 and so on, as on charts with extended hours and on futures charts. At 09:30: 09:30, 10:30 and so on, as on charts of regular hours only; the last before the close is half an hour. Shorter timeframes are the same either way."
     static let hoursCaption = "Stock hours: overnight, pre-market, regular and after-hours, resting in between. Futures hours add CME's equity index futures, Sunday 18:00 to Friday 17:00 with a daily pause 17:00–18:00, so a normal week runs unbroken from Sunday 18:00 to Friday 20:00. Futures holiday hours are built in where this version knows them; other days get the usual hours. Add or correct one in the overrides file under Calendar, under \"futures\". All hours: it never rests, open market or not."
     static let tickCaption = "Regular hours only, on the candles above. The countdown shows on the session line from 10:00, once the opening range is done. With the candle timer on, the timer counts down instead."

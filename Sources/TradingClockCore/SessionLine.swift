@@ -149,19 +149,32 @@ public struct LineOptions: Equatable, Sendable {
     /// The panel is too small for the time left beside the live candle, so the line
     /// carries it ("5m closes in 2:13") whenever the candle runs.
     public var candleOnLine: Bool
+    /// 0 = off; otherwise the timeframe from the 09:30 open to its handover
+    /// (`OpenTimeframe`), for the candle and the tick. (The line's countdowns use it too,
+    /// but none is drawn before 10:00; see `OpenTimeframe`.)
+    public var openMinutes: Int
 
     public init(headsUpMinutes: Int = 0, headsUpOvernight: Bool = false, candleMinutes: Int = 5, candleTick: Bool = false,
                 candleCountdown: Bool = false, showCountdown: Bool = false, alerts: [CustomAlert] = [],
                 liveCandle: Bool = false, hourly: HourlyAlignment = .clockHour, candleHours: CandleHours = .stocks,
-                candleOnLine: Bool = false) {
+                candleOnLine: Bool = false, openMinutes: Int = 0) {
         self.headsUpMinutes = headsUpMinutes; self.headsUpOvernight = headsUpOvernight
         self.candleMinutes = candleMinutes; self.candleTick = candleTick
         self.candleCountdown = candleCountdown; self.showCountdown = showCountdown; self.alerts = alerts
         self.liveCandle = liveCandle; self.hourly = hourly; self.candleHours = candleHours; self.candleOnLine = candleOnLine
+        self.openMinutes = openMinutes
     }
 
     /// The bells a heads-up comes before, with these options.
     public var headsUpKinds: [EventKind] { HeadsUp.kinds + (headsUpOvernight ? [.overnightOpen] : []) }
+
+    /// Every timeframe the candle can show with these options: the chosen one, and the
+    /// open's when it's on. The view sizes the clock for the widest, so the digits
+    /// don't move at 09:30 or at the handover.
+    public var candleTimeframes: [Int] {
+        let m = Candle.choices.contains(candleMinutes) ? candleMinutes : 5
+        return OpenTimeframe.choices.contains(openMinutes) && openMinutes != m ? [m, openMinutes] : [m]
+    }
 }
 
 public enum HeadsUp {
@@ -186,10 +199,15 @@ public enum Candle {
     }
 
     /// The next candle close strictly after `now` in regular hours; the last candle of
-    /// the day ends at the close.
+    /// the day ends at the close. With a timeframe for the open (`open`), its closes
+    /// up to the handover.
     public static func nextClose(after now: Date, session s: SessionTimes, minutes: Int,
-                                 hourly: HourlyAlignment = .clockHour) -> Date? {
+                                 hourly: HourlyAlignment = .clockHour, open: Int = 0) -> Date? {
         guard minutes > 0, now >= s.open, now < s.close else { return nil }
+        if let o = OpenTimeframe.stretch(at: now, session: s, minutes: open) {
+            let step = Double(o.minutes) * 60
+            return min(o.start.addingTimeInterval((floor(now.timeIntervalSince(o.start) / step) + 1) * step), o.end)
+        }
         let step = Double(minutes) * 60
         let a = anchor(s, minutes: minutes, hourly: hourly)
         let k = floor(now.timeIntervalSince(a) / step) + 1
@@ -229,10 +247,16 @@ public struct SessionLine: Equatable, Sendable {
     /// For one of your alerts: its label and the part that is never cut (" in 3:00", " now").
     public let alertLabel: String?
     public let alertSuffix: String?
+    /// The lead is the live candle's time left ("5m closes in 0:08"), carried by the line
+    /// on a panel too small for it beside the candle: it lights with the candle. Not an
+    /// alert or a heads-up, which win the line as before.
+    public let isCandleCountdown: Bool
 
-    public init(lead: String, kind: Kind, notice: Notice? = nil, alertLabel: String? = nil, alertSuffix: String? = nil) {
+    public init(lead: String, kind: Kind, notice: Notice? = nil, alertLabel: String? = nil, alertSuffix: String? = nil,
+                isCandleCountdown: Bool = false) {
         self.lead = lead; self.kind = kind; self.notice = notice
         self.alertLabel = alertLabel; self.alertSuffix = alertSuffix
+        self.isCandleCountdown = isCandleCountdown
     }
 
     /// The whole line with the full notice: "Closed · Tomorrow Thanksgiving Day". The record
@@ -376,16 +400,21 @@ extension ClockLogic {
         // range is over.
         if options.liveCandle {
             let c = CandleClock.candle(at: now, calendar: calendar, minutes: options.candleMinutes,
-                                       hourly: options.hourly, hours: options.candleHours, futures: futures)
+                                       hourly: options.hourly, hours: options.candleHours, futures: futures,
+                                       open: options.openMinutes)
             if options.candleOnLine, c.isRunning {
                 // The candle's own format ("60:00", not "1:00:00"), as beside the candle.
                 let lead = "\(Candle.label(c.minutes)) closes in \(CandleText.timeLeft(c.secondsLeft))"
-                return SessionLine(lead: lead, kind: .countdown, notice: ahead)
+                return SessionLine(lead: lead, kind: .countdown, notice: ahead, isCandleCountdown: true)
             }
         } else if options.candleCountdown, options.candleMinutes > 0, phase == .regular, let s = session,
            RangeProgress(open: s.open, now: now) == nil,
-           let close = Candle.nextClose(after: now, session: s, minutes: options.candleMinutes, hourly: options.hourly) {
-            let lead = "\(Candle.label(options.candleMinutes)) closes in \(Countdown.format(close.timeIntervalSince(now)))"
+           let close = Candle.nextClose(after: now, session: s, minutes: options.candleMinutes, hourly: options.hourly,
+                                        open: options.openMinutes) {
+            // The open's timeframe is over by 09:50, before this countdown starts at 10:00;
+            // asked anyway, so the label can't disagree with the close.
+            let m = OpenTimeframe.stretch(at: now, session: s, minutes: options.openMinutes)?.minutes ?? options.candleMinutes
+            let lead = "\(Candle.label(m)) closes in \(Countdown.format(close.timeIntervalSince(now)))"
             return SessionLine(lead: lead, kind: .countdown, notice: ahead)
         }
 

@@ -6,11 +6,14 @@ import TradingClockCore
 struct ClockView: View {
     @Bindable var model: ClockModel
     @Bindable var settings: AppSettings
+    /// A fixed candle light instead of the live one: for snapshots of a blink on or off.
+    var fixedLight: CandleLight? = nil
 
     var body: some View {
         GeometryReader { geo in
             let layout = Layout(size: geo.size, showInfo: settings.showInfoLine, showLocal: settings.showLocalTime, showSeconds: settings.showSeconds,
-                                candle: model.candle != nil, candleMinutes: model.candle?.minutes ?? settings.candleMinutes)
+                                candle: model.candle != nil, candleMinutes: model.candle?.minutes ?? settings.candleMinutes,
+                                fits: settings.candleTimeframes)
             VStack(spacing: layout.gap) {
                 // With the candle off, the row is 0.5.0's, centred; with it on, everything sits
                 // on the digits' baseline and LOCAL keeps its centre.
@@ -27,7 +30,9 @@ struct ClockView: View {
                     if settings.showLocalTime, layout.candle != .stacked { localTime(layout).centredOnDigits(layout.digit) }
                     if let candle = model.candle, layout.candle != .off {
                         CandleBlock(candle: candle, slot: layout.candle, d: layout.digit, phase: model.phase,
-                                    localTime: model.localTimeText, simulating: model.isSimulating, turns: model.candleTurns, epoch: model.candleEpoch)
+                                    localTime: model.localTimeText, simulating: model.isSimulating, epoch: model.candleEpoch,
+                                    fits: layout.fits, moment: model.candleMoment, tickedAt: model.candleTickedAt,
+                                    easeFrom: model.candleEaseFrom, fixedLight: fixedLight)
                     }
                 }
                 if settings.showInfoLine {
@@ -91,7 +96,16 @@ struct ClockView: View {
         } else {
             // On a panel too small for the time beside the candle, the line carries it.
             let line = layout.candle == .glyphOnly ? (model.candleLine ?? model.line) : model.line
-            SessionRow(line: line, phase: model.phase, chips: model.worldChips, layout: layout, badge: badge)
+            if line.isCandleCountdown {
+                // The candle's time left on the line lights with the candle (SPEC A §3); steady.
+                CandleLightReader(moment: model.candleMoment, tickedAt: model.candleTickedAt, easeFrom: model.candleEaseFrom,
+                                  fixed: fixedLight) { light in
+                    SessionRow(line: line, phase: model.phase, chips: model.worldChips, layout: layout, badge: badge,
+                               candleLit: light.lit)
+                }
+            } else {
+                SessionRow(line: line, phase: model.phase, chips: model.worldChips, layout: layout, badge: badge)
+            }
         }
     }
 
@@ -107,6 +121,10 @@ struct ClockView: View {
         let floored: Bool
         /// Where the live candle goes, if it is on.
         let candle: CandleSlot
+        /// Every timeframe the candle can show today; the row is sized for the widest, so
+        /// the digits neither shrink nor move when the open's timeframe starts or ends.
+        /// Empty or one entry: sized for the candle's own, as before.
+        let fits: [Int]
 
         /// The phase word, the countdown lead and the chips; the gap between line and chips.
         var statusSize: CGFloat { max(10, info * 0.58) }
@@ -126,24 +144,27 @@ struct ClockView: View {
 
         }
 
-        init(size: CGSize, showInfo: Bool, showLocal: Bool, showSeconds: Bool, candle: Bool = false, candleMinutes: Int = 5) {
+        init(size: CGSize, showInfo: Bool, showLocal: Bool, showSeconds: Bool, candle: Bool = false, candleMinutes: Int = 5,
+             fits: [Int] = []) {
+            // The candle's own timeframe, and with the open's on, the other one too.
+            let all = fits.count > 1 ? Array(Set(fits + [candleMinutes])).sorted() : [candleMinutes]
             guard candle else {
-                self.init(size: size, showInfo: showInfo, showLocal: showLocal, showSeconds: showSeconds, slot: .off, minutes: candleMinutes)
+                self.init(size: size, showInfo: showInfo, showLocal: showLocal, showSeconds: showSeconds, slot: .off, minutes: all)
                 return
             }
             // With the text first; the candle alone when the row is floored, or (row off)
             // when the text would be under 10 pt.
             let first: CandleSlot = showLocal ? .stacked : .withText
-            let try1 = Layout(size: size, showInfo: showInfo, showLocal: showLocal, showSeconds: showSeconds, slot: first, minutes: candleMinutes)
+            let try1 = Layout(size: size, showInfo: showInfo, showLocal: showLocal, showSeconds: showSeconds, slot: first, minutes: all)
             let textSize = try1.digit * (first == .stacked ? 0.24 : 0.28)
             if (showInfo && try1.floored) || (!showInfo && textSize < 10) {
-                self.init(size: size, showInfo: showInfo, showLocal: showLocal, showSeconds: showSeconds, slot: .glyphOnly, minutes: candleMinutes)
+                self.init(size: size, showInfo: showInfo, showLocal: showLocal, showSeconds: showSeconds, slot: .glyphOnly, minutes: all)
             } else {
                 self = try1
             }
         }
 
-        private init(size: CGSize, showInfo: Bool, showLocal: Bool, showSeconds: Bool, slot: CandleSlot, minutes: Int) {
+        private init(size: CGSize, showInfo: Bool, showLocal: Bool, showSeconds: Bool, slot: CandleSlot, minutes all: [Int]) {
             let infoShare: CGFloat = showInfo ? 0.32 : 0
             let byHeight = size.height * 0.92 / (1.05 + infoShare)
             let byWidth: CGFloat
@@ -154,8 +175,10 @@ struct ClockView: View {
             } else {
                 // With the candle the row is measured from the fonts: the ems above run a
                 // little short of SwiftUI's widths, and an overflow makes it shrink the digits.
-                byWidth = CandleRowWidth.largestDigit(fitting: size.width - 24, seconds: showSeconds, local: showLocal,
-                                                      slot: slot, minutes: minutes)
+                // The widest of the timeframes it can show gives the smallest digits.
+                byWidth = all.map {
+                    CandleRowWidth.largestDigit(fitting: size.width - 24, seconds: showSeconds, local: showLocal, slot: slot, minutes: $0)
+                }.min()!
             }
             var d = max(12, min(byHeight, byWidth))
             var i = showInfo ? d * 0.28 : 0
@@ -171,6 +194,7 @@ struct ClockView: View {
                 up = max(0, 3 - spare)                                 // keep 3 pt under the row
             }
             digit = d; info = i; gap = g; lift = up; floored = fl; candle = slot
+            fits = all.count > 1 ? all : []
             padding = 12
         }
     }

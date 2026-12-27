@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.8.0 — 2026-12-27
+
+### New
+
+- **A timeframe for the open.** Settings ▸ Candles ▸ Timeframe at the open lets you pick another timeframe (1, 2, 3, 5,
+  10 or 15 minutes) for 09:30 to 09:45 on trading days, early closes included. A candle still running at 09:45 finishes
+  first: after 2-minute candles, the 09:44 one closes at 09:46, and a 5-minute timeframe takes over partway through its
+  09:45–09:50 candle. The candle timer and the optional tick follow it. To see the time left at the open, turn on the
+  candle timer and make the window large enough to show the time beside it. The separate countdown below the clock
+  still starts at 10:00. Off by default: your usual timeframe applies all day.
+
+### Changes
+
+- **The candle timer marks the close.** In a candle's last 10 seconds (5 on a 1-minute candle), the candle turns
+  yellow and blinks once a second, in step with the clock. The time left turns yellow too but doesn't blink. When the
+  next candle takes over, the outline and the time stay yellow for 5 seconds (3 after a 1-minute candle), then fade
+  back. It's the same yellow in every session. With Reduce Motion on, the candle stays lit instead of blinking. On a
+  small window, where the time left is on the line under the clock, that line turns yellow with it.
+- **No flash at a new candle.** The old flash at a new candle is gone; the yellow outline takes its place.
+
 ## 0.7.0 — 2026-12-24
 
 ### Changes
