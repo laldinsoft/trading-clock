@@ -10,6 +10,15 @@
   09:45–09:50 candle. The candle timer, the tick and the countdown all follow it. Off by default; when it's off,
   nothing changes.
 
+### Changes
+
+- **The candle timer marks the close.** In a candle's last 10 seconds (5 on a 1-minute candle), the candle turns
+  yellow and blinks once a second, in step with the clock. The time left turns yellow too but doesn't blink. When the
+  candle closes, the outline and the time stay yellow for 5 seconds (3 after a 1-minute candle), then fade back. It's
+  the same yellow in every session. With Reduce Motion on, the candle stays lit instead of blinking. On a small window,
+  where the time left is on the line under the clock, that line turns yellow with it.
+- **No glow at a new candle.** The short glow is gone; the yellow after the close takes its place.
+
 ## 0.7.0 — 2026-12-24
 
 ### Changes

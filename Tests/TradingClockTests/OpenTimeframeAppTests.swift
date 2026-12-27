@@ -274,7 +274,7 @@ final class OpenTimeframeAppTests: XCTestCase {
                     let width = { (t: Date) -> CGFloat in
                         let c = CandleClock.candle(at: t, calendar: cal, minutes: m, open: o)
                         return NSHostingController(rootView: CandleBlock(candle: c, slot: l.candle, d: l.digit, phase: .regular,
-                                                                         localTime: "00:00", simulating: false, turns: 0, fits: l.fits))
+                                                                         localTime: "00:00", simulating: false, fits: l.fits))
                             .sizeThatFits(in: CGSize(width: 1000, height: 1000)).width
                     }
                     // In the open (the last seconds, set semibold), then after the handover, in its last seconds too.

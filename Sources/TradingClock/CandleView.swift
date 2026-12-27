@@ -16,60 +16,72 @@ struct CandleBlock: View {
     /// LOCAL's time, for the stacked column.
     let localTime: String
     let simulating: Bool
-    /// Bumped by the model at each natural new candle.
-    let turns: Int
     /// The model's `candleEpoch`: the fill doesn't animate across a change.
     var epoch: Int = 0
     /// The timeframes it can show today (`ClockView.Layout.fits`): with two, the text
     /// column keeps the wider one's width, so the row doesn't move when they change over.
     var fits: [Int] = []
+    /// The model's `candleMoment`: running, closing (blinks), just closed (steady, lit) or
+    /// resting. Worked out here from the candle alone when not given (previews, tests).
+    var moment: CandleMoment? = nil
+    /// The real time of the model's last tick, which the blink counts from.
+    var tickedAt: Date = .distantPast
+    /// When the ease back after a hold began (real time), on that tick only.
+    var easeFrom: Date? = nil
+    /// A fixed light instead of the live one: for snapshots of a blink on or off.
+    var fixedLight: CandleLight? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var glowing = false
 
     var body: some View {
-        content
-            .padding(.leading, -0.05 * d)           // the row's 0.35 d spacing, less 0.05: 0.30 d after the digits or LOCAL
-            .opacity(simulating ? 0.9 : 1)
-            .onChange(of: turns) {
-                guard !reduceMotion else { return }
-                glowing = true
-                DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.6)) { glowing = false } }
-            }
+        // Frames between ticks only while blinking or easing back (`CandleLight.animates`).
+        CandleLightReader(moment: shownMoment, tickedAt: tickedAt, easeFrom: easeFrom, fixed: fixedLight) { light in
+            content(light)
+        }
+        .padding(.leading, -0.05 * d)           // the row's 0.35 d spacing, less 0.05: 0.30 d after the digits or LOCAL
+        .opacity(simulating ? 0.9 : 1)
+    }
+
+    private var shownMoment: CandleMoment {
+        moment ?? CandleText.moment(candle, now: .distantPast, closedAt: nil)
     }
 
     /// Every part sits on the digits' baseline (`VerticalAlignment.digitBaseline`): the
     /// candle and the stacked column by their bottom edge, the LOCAL-style column by its
     /// centre, like LOCAL.
     @ViewBuilder
-    private var content: some View {
+    private func content(_ light: CandleLight) -> some View {
         switch slot {
         case .stacked:
             // Candle and column share the digits' cap height and baseline (fable's change 1).
             HStack(alignment: .digitBaseline, spacing: 0.10 * d) {
-                glyph.alignmentGuide(.digitBaseline) { $0[.bottom] }
-                stackedColumn
+                glyph(light).alignmentGuide(.digitBaseline) { $0[.bottom] }
+                stackedColumn(light)
             }
         case .withText:
             HStack(alignment: .digitBaseline, spacing: 0.10 * d) {
-                glyph.alignmentGuide(.digitBaseline) { $0[.bottom] }
-                textColumn.centredOnDigits(d)
+                glyph(light).alignmentGuide(.digitBaseline) { $0[.bottom] }
+                textColumn(light).centredOnDigits(d)
             }
         default:
-            glyph.alignmentGuide(.digitBaseline) { $0[.bottom] }
+            glyph(light).alignmentGuide(.digitBaseline) { $0[.bottom] }
         }
     }
 
     // MARK: The glyph
 
     private var look: CandleGlyph.Look {
-        guard candle.isRunning else { return .resting }
-        return CandleText.isLastSeconds(candle) ? .lastSeconds : .running
+        switch shownMoment {
+        case .resting: return .resting
+        case .running: return .running
+        case .closing: return .closing
+        case .justClosed: return .justClosed
+        }
     }
 
-    private var glyph: some View {
+    private func glyph(_ light: CandleLight) -> some View {
         CandleGlyph(fraction: candle.fraction, epoch: epoch, look: look, grey: phase == .closed,
-                    ink: Theme.digits(for: phase), d: d, glowing: glowing, animates: !reduceMotion)
+                    ink: Theme.digits(for: phase), d: d, light: light, animates: !reduceMotion)
             .frame(height: DigitMetrics.capHeight(d))
             .accessibilityElement()
             .accessibilityLabel(accessibilityText)
@@ -90,25 +102,26 @@ struct CandleBlock: View {
         candle.isRunning ? Theme.secondary.opacity(0.7) : Theme.digits(for: .closed).opacity(0.9)
     }
 
-    private var timeColor: Color {
+    /// The time left: the session colour at 0.8 (grey while the stock market is closed),
+    /// lit in the close colour while closing and just closed. Never blinks (SPEC A §2).
+    private func timeColor(_ light: CandleLight) -> Color {
         guard candle.isRunning else { return Theme.secondary.opacity(0.7) }
-        let last = look == .lastSeconds
-        if phase == .closed { return Theme.secondary }
-        return Theme.digits(for: phase).opacity(last ? 1 : 0.8)
+        let normal = phase == .closed ? Ink(Theme.secondary) : Ink(Theme.digits(for: phase), 0.8)
+        return normal.mix(Ink(Theme.candleClose), light.lit).color
     }
 
-    private var timeWeight: Font.Weight { look == .lastSeconds ? .semibold : .medium }
+    private func timeWeight(_ light: CandleLight) -> Font.Weight { light.bold ? .semibold : .medium }
 
     /// LOCAL off: label over time, set like LOCAL (SPEC §1).
-    private var textColumn: some View {
+    private func textColumn(_ light: CandleLight) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(CandleText.label(candle.minutes))
                 .font(.system(size: d * 0.13, weight: .semibold))
                 .tracking(1)
                 .foregroundStyle(labelColor)
             Text(timeText)
-                .font(.system(size: d * 0.28, weight: timeWeight).monospacedDigit())
-                .foregroundStyle(timeColor)
+                .font(.system(size: d * 0.28, weight: timeWeight(light)).monospacedDigit())
+                .foregroundStyle(timeColor(light))
         }
         .lineLimit(1)
         .frame(minWidth: columnWidth(.withText, otherwise: d * (candle.minutes <= 5 ? 0.59 : 0.76)), alignment: .leading)
@@ -125,7 +138,7 @@ struct CandleBlock: View {
     /// LOCAL on: the candle's pair over LOCAL's, cap height to baseline, each text placed
     /// by its baseline (fable's change 1: labels 0.12 d, values 0.24 d, 0.05 d from a
     /// label's baseline to its value's cap).
-    private var stackedColumn: some View {
+    private func stackedColumn(_ light: CandleLight) -> some View {
         let capH = DigitMetrics.capHeight(d)
         let labelSize = d * 0.12, valueSize = d * 0.24
         let capL = DigitMetrics.capHeight(labelSize, weight: .semibold), capV = DigitMetrics.capHeight(valueSize)
@@ -136,8 +149,8 @@ struct CandleBlock: View {
             Color.clear.frame(width: columnWidth(.stacked, otherwise: d * 0.70), height: 0).alignmentGuide(.digitBaseline) { $0[.bottom] }
             placed(Text(CandleText.label(candle.minutes)).font(.system(size: labelSize, weight: .semibold)).tracking(1)
                 .foregroundStyle(labelColor), baseline: baselines[0], capH: capH)
-            placed(Text(timeText).font(.system(size: valueSize, weight: timeWeight).monospacedDigit())
-                .foregroundStyle(timeColor), baseline: baselines[1], capH: capH)
+            placed(Text(timeText).font(.system(size: valueSize, weight: timeWeight(light)).monospacedDigit())
+                .foregroundStyle(timeColor(light)), baseline: baselines[1], capH: capH)
             placed(Text("LOCAL").font(.system(size: labelSize, weight: .semibold)).tracking(1)
                 .foregroundStyle(Theme.secondary.opacity(0.7)), baseline: baselines[2], capH: capH)
             placed(Text(localTime).font(.system(size: valueSize, weight: .regular).monospacedDigit())
@@ -245,8 +258,10 @@ enum CandleRowWidth {
 }
 
 /// Two wicks, a body, an empty tint, a fill from the bottom and an outline (SPEC §1, §3).
+/// In its last seconds it blinks in the close colour; just closed it holds the lit
+/// outline round its true fill (designer's SPEC A, 27 Dec, with fable's changes).
 struct CandleGlyph: View {
-    enum Look { case running, lastSeconds, resting }
+    enum Look { case running, closing, justClosed, resting }
 
     let fraction: Double
     /// Changes at any discontinuity (a new candle, a timeframe change, a jump, a clock
@@ -257,8 +272,37 @@ struct CandleGlyph: View {
     let grey: Bool
     let ink: Color
     let d: CGFloat
-    let glowing: Bool
+    /// How lit, and the blink while closing.
+    var light: CandleLight = .normal
     let animates: Bool
+
+    /// The glyph's colours in one frame.
+    struct Inks: Equatable {
+        let outline: Ink, fill: Ink, empty: Ink
+        /// The close colour's glow on the outline, its opacity.
+        let glow: Double
+    }
+
+    /// SPEC A §2: normal (running) mixed towards lit by `light.lit`. Lit is the blink's
+    /// level while closing (`off + (on − off) × k`), and just closed, which the ease back
+    /// also starts from: lit outline, wicks and empty tint, the fill as when running
+    /// (fable's change 1).
+    static func inks(look: Look, light: CandleLight, ink: Color, grey: Bool) -> Inks {
+        let base = grey ? Theme.digits(for: .closed) : ink
+        let normal = Inks(outline: Ink(base, grey ? 1 : 0.55), fill: Ink(base, grey ? 1 : 0.85), empty: Ink(base, 0.12), glow: 0)
+        guard light.lit > 0 else { return normal }
+        let l = Theme.candleClose
+        let lit: Inks
+        if look == .closing {
+            let k = light.blink, level = 0.45 + 0.55 * k
+            lit = Inks(outline: Ink(l, level), fill: Ink(l, level), empty: Ink(l, 0.10 + 0.12 * k), glow: 0.5 * k)
+        } else {
+            lit = Inks(outline: Ink(l), fill: normal.fill, empty: Ink(l, 0.22), glow: 0.5)
+        }
+        let t = light.lit
+        return Inks(outline: normal.outline.mix(lit.outline, t), fill: normal.fill.mix(lit.fill, t),
+                    empty: normal.empty.mix(lit.empty, t), glow: lit.glow * t)
+    }
 
     var body: some View {
         let g = Geometry(d: d)
@@ -295,25 +339,84 @@ struct CandleGlyph: View {
                 .frame(width: g.width, height: g.bodyH)
         } else {
             let h = g.fillHeight(fraction)
+            let c = inks
             ZStack(alignment: .bottom) {
-                shape.fill(emptyColor)
+                shape.fill(c.empty.color)
                 RoundedRectangle(cornerRadius: min(g.radius, h / 2), style: .continuous)
-                    .fill(fillColor)
+                    .fill(c.fill.color)
                     .frame(height: h)
                     .transaction(value: epoch) { $0.animation = nil }   // no animation across a discontinuity
                     .animation(animates ? .linear(duration: 1) : nil, value: fraction)
                 shape
-                    .strokeBorder(outlineColor, lineWidth: g.line)
-                    .shadow(color: ink.opacity(glowing ? 0.6 : 0), radius: 0.08 * d)
-                    .animation(glowing ? nil : .easeOut(duration: 0.6), value: glowing)
+                    .strokeBorder(c.outline.color, lineWidth: g.line)
+                    // Fable's quieter glow (0.08 d), so it doesn't reach the time left; none when 0.
+                    .shadow(color: c.glow > 0 ? Theme.candleClose.opacity(c.glow) : .clear, radius: c.glow > 0 ? 0.08 * d : 0)
             }
             .frame(width: g.width, height: g.bodyH)
         }
     }
 
-    private var greyInk: Color { Theme.digits(for: .closed) }
-    private var fillColor: Color { grey ? greyInk : ink.opacity(0.85) }
-    private var emptyColor: Color { (grey ? greyInk : ink).opacity(look == .lastSeconds ? 0.22 : 0.12) }
-    private var outlineColor: Color { grey ? greyInk : ink.opacity(look == .lastSeconds ? 1 : 0.55) }
-    private var wickColor: Color { outlineColor }
+    private var inks: Inks { Self.inks(look: look, light: light, ink: ink, grey: grey) }
+    private var wickColor: Color { inks.outline.color }
+}
+
+/// A straight-alpha sRGB colour that can be mixed, for the candle's fades.
+struct Ink: Equatable {
+    var r, g, b, a: Double
+
+    init(_ c: Color, _ opacity: Double = 1) {
+        let n = NSColor(c).usingColorSpace(.sRGB) ?? .white
+        r = n.redComponent; g = n.greenComponent; b = n.blueComponent; a = n.alphaComponent * opacity
+    }
+
+    private init(r: Double, g: Double, b: Double, a: Double) { self.r = r; self.g = g; self.b = b; self.a = a }
+
+    /// `self` at 0, `o` at 1.
+    func mix(_ o: Ink, _ t: Double) -> Ink {
+        guard t > 0 else { return self }
+        guard t < 1 else { return o }
+        return Ink(r: r + (o.r - r) * t, g: g + (o.g - g) * t, b: b + (o.b - b) * t, a: a + (o.a - a) * t)
+    }
+
+    var color: Color { Color(.sRGB, red: r, green: g, blue: b, opacity: a) }
+}
+
+#if DEBUG
+/// Debug builds count the frames the candle's light is worked out for, so a test can
+/// show the timer draws nothing between ticks outside its last and first seconds.
+@MainActor enum CandleLightFrames { static var count = 0 }
+#endif
+
+/// Hands its content the candle's light for the frame. Between ticks it draws nothing
+/// new unless the candle is blinking or easing back: the timeline is paused otherwise, so
+/// the view is redrawn only by the model's tick, as before.
+struct CandleLightReader<Content: View>: View {
+    let moment: CandleMoment
+    let tickedAt: Date
+    let easeFrom: Date?
+    var fixed: CandleLight? = nil
+    @ViewBuilder let content: (CandleLight) -> Content
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if let fixed {
+            content(fixed)
+        } else {
+            TimelineView(.animation(minimumInterval: nil,
+                                    paused: !CandleLight.animates(moment, easing: easeFrom != nil, reduceMotion: reduceMotion))) { ctx in
+                content(light(at: ctx.date))
+            }
+        }
+    }
+
+    /// A paused timeline may hand an old date; one before the tick reads as "just ticked",
+    /// which is right for both the blink (on) and the ease (lit).
+    func light(at date: Date) -> CandleLight {
+        #if DEBUG
+        CandleLightFrames.count += 1
+        #endif
+        return CandleLight.at(moment, sinceTick: date.timeIntervalSince(tickedAt),
+                       sinceEase: easeFrom.map { date.timeIntervalSince($0) }, reduceMotion: reduceMotion)
+    }
 }

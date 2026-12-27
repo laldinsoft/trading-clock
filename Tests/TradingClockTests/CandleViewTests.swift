@@ -77,7 +77,7 @@ final class CandleViewTests: XCTestCase {
                 let digits = NSHostingController(rootView: Text(seconds ? "00:00:00" : "00:00").font(DigitMetrics.font(l.digit)))
                     .view.fittingSize.width
                 let block = NSHostingController(rootView: CandleBlock(candle: c, slot: l.candle, d: l.digit, phase: .regular,
-                                                                      localTime: "00:00", simulating: false, turns: 0))
+                                                                      localTime: "00:00", simulating: false))
                     .sizeThatFits(in: CGSize(width: 1000, height: 1000)).width
                 // LOCAL in the row (not stacked): its own block, as `ClockView.localTime` sets it.
                 var localWidth: CGFloat = 0
@@ -259,13 +259,13 @@ final class CandleViewTests: XCTestCase {
 
     func testTheAccessibilityText() {
         let c = CandleClock.candle(at: Day(2026, 12, 16).at(hour: 11, minute: 7, second: 30), calendar: NYSECalendar(), minutes: 5)
-        let b = CandleBlock(candle: c, slot: .stacked, d: 94, phase: .regular, localTime: "16:07", simulating: false, turns: 0)
+        let b = CandleBlock(candle: c, slot: .stacked, d: 94, phase: .regular, localTime: "16:07", simulating: false)
         XCTAssertEqual(b.accessibilityText, "5-minute candle closes in 2:30")
         let h = CandleClock.candle(at: Day(2026, 12, 16).at(hour: 11, minute: 7, second: 30), calendar: NYSECalendar(), minutes: 60)
-        XCTAssertEqual(CandleBlock(candle: h, slot: .stacked, d: 94, phase: .regular, localTime: "", simulating: false, turns: 0).accessibilityText,
+        XCTAssertEqual(CandleBlock(candle: h, slot: .stacked, d: 94, phase: .regular, localTime: "", simulating: false).accessibilityText,
                        "1-hour candle closes in 52:30")
         let r = CandleClock.candle(at: Day(2026, 12, 18).at(hour: 20, minute: 30), calendar: NYSECalendar(), minutes: 5, hours: .stocksAndFutures)
-        XCTAssertEqual(CandleBlock(candle: r, slot: .stacked, d: 94, phase: .closed, localTime: "", simulating: false, turns: 0).accessibilityText,
+        XCTAssertEqual(CandleBlock(candle: r, slot: .stacked, d: 94, phase: .closed, localTime: "", simulating: false).accessibilityText,
                        "Candle timer resting")
     }
 }

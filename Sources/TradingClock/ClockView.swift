@@ -6,6 +6,8 @@ import TradingClockCore
 struct ClockView: View {
     @Bindable var model: ClockModel
     @Bindable var settings: AppSettings
+    /// A fixed candle light instead of the live one: for snapshots of a blink on or off.
+    var fixedLight: CandleLight? = nil
 
     var body: some View {
         GeometryReader { geo in
@@ -28,8 +30,9 @@ struct ClockView: View {
                     if settings.showLocalTime, layout.candle != .stacked { localTime(layout).centredOnDigits(layout.digit) }
                     if let candle = model.candle, layout.candle != .off {
                         CandleBlock(candle: candle, slot: layout.candle, d: layout.digit, phase: model.phase,
-                                    localTime: model.localTimeText, simulating: model.isSimulating, turns: model.candleTurns, epoch: model.candleEpoch,
-                                    fits: layout.fits)
+                                    localTime: model.localTimeText, simulating: model.isSimulating, epoch: model.candleEpoch,
+                                    fits: layout.fits, moment: model.candleMoment, tickedAt: model.candleTickedAt,
+                                    easeFrom: model.candleEaseFrom, fixedLight: fixedLight)
                     }
                 }
                 if settings.showInfoLine {
@@ -93,7 +96,16 @@ struct ClockView: View {
         } else {
             // On a panel too small for the time beside the candle, the line carries it.
             let line = layout.candle == .glyphOnly ? (model.candleLine ?? model.line) : model.line
-            SessionRow(line: line, phase: model.phase, chips: model.worldChips, layout: layout, badge: badge)
+            if line.isCandleCountdown {
+                // The candle's time left on the line lights with the candle (SPEC A §3); steady.
+                CandleLightReader(moment: model.candleMoment, tickedAt: model.candleTickedAt, easeFrom: model.candleEaseFrom,
+                                  fixed: fixedLight) { light in
+                    SessionRow(line: line, phase: model.phase, chips: model.worldChips, layout: layout, badge: badge,
+                               candleLit: light.lit)
+                }
+            } else {
+                SessionRow(line: line, phase: model.phase, chips: model.worldChips, layout: layout, badge: badge)
+            }
         }
     }
 

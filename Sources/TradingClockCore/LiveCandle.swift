@@ -102,15 +102,78 @@ public enum CandleText {
         return c.secondsLeft.rounded(.up) <= (c.minutes == 1 ? 5 : 10)
     }
 
-    /// How long the just-closed state lasts, counted from the close.
-    public static let justClosedLength: TimeInterval = 5
+    /// How long the just-closed state lasts, counted from the close: 3 s after a 1-minute
+    /// candle, 5 s after any other (fable, approved by Omer 27 Dec). It follows the candle
+    /// that closed, not the one that follows it.
+    public static func justClosedLength(after minutes: Int) -> TimeInterval { minutes == 1 ? 3 : 5 }
 
     /// Where the shown candle is, for the look: `closedAt` is the close of the candle
-    /// before it when the clock saw that close happen (a natural turn), else nil.
-    public static func moment(_ c: LiveCandle, now: Date, closedAt: Date?) -> CandleMoment {
+    /// before it when the clock saw that close happen (a natural turn), else nil;
+    /// `closedMinutes` is that candle's timeframe.
+    public static func moment(_ c: LiveCandle, now: Date, closedAt: Date?, closedMinutes: Int = 5) -> CandleMoment {
         guard c.isRunning else { return .resting }
-        if let closedAt, now >= closedAt, now.timeIntervalSince(closedAt) < justClosedLength { return .justClosed }
+        if let closedAt, now >= closedAt, now.timeIntervalSince(closedAt) < justClosedLength(after: closedMinutes) {
+            return .justClosed
+        }
         return isLastSeconds(c) ? .closing : .running
+    }
+}
+
+/// How lit the candle timer is in one frame (designer's SPEC A §4, 27 Dec): worked out from
+/// the time since the clock's last tick, so the blink lands on the tick, and nothing
+/// moves between closes.
+public struct CandleLight: Equatable, Sendable {
+    /// The blink, while closing: 1 on, 0 off. 1 in every other state.
+    public var blink: Double
+    /// How far towards the lit look: 1 while closing and just closed, easing to 0 after
+    /// the hold, 0 otherwise.
+    public var lit: Double
+    /// The time left is semibold: while lit, and for the first half of the ease back.
+    public var bold: Bool
+
+    public init(blink: Double, lit: Double, bold: Bool) { self.blink = blink; self.lit = lit; self.bold = bold }
+
+    /// Running or resting: nothing lit.
+    public static let normal = CandleLight(blink: 1, lit: 0, bold: false)
+
+    /// The ease back to normal after the hold.
+    public static let easeBack: TimeInterval = 0.6
+
+    /// The blink `s` seconds after a tick: on at once, held to 0.5 s, eased off
+    /// (smoothstep) to 0.8 s, then off until the next tick.
+    public static func blink(sinceTick s: TimeInterval) -> Double {
+        if s < 0.5 { return 1 }
+        if s >= 0.8 { return 0 }
+        let t = (s - 0.5) / 0.3
+        return 1 - t * t * (3 - 2 * t)
+    }
+
+    /// The lit amount `s` seconds into the ease back: 1 at the start, eased out to 0 at
+    /// 0.6 s (quadratic ease-out).
+    public static func eased(since s: TimeInterval) -> Double {
+        let t = min(max(s / easeBack, 0), 1)
+        return (1 - t) * (1 - t)
+    }
+
+    /// The light in `moment`, `sinceTick` seconds after the last tick, `sinceEase` after
+    /// the ease back began (nil when it isn't easing). With Reduce Motion nothing blinks;
+    /// the ease back stays (a fade, not movement).
+    public static func at(_ moment: CandleMoment, sinceTick: TimeInterval, sinceEase: TimeInterval?,
+                          reduceMotion: Bool) -> CandleLight {
+        switch moment {
+        case .closing: return CandleLight(blink: reduceMotion ? 1 : blink(sinceTick: sinceTick), lit: 1, bold: true)
+        case .justClosed: return CandleLight(blink: 1, lit: 1, bold: true)
+        case .running:
+            guard let s = sinceEase, s < easeBack else { return .normal }
+            return CandleLight(blink: 1, lit: eased(since: s), bold: s < easeBack / 2)
+        case .resting: return .normal
+        }
+    }
+
+    /// Whether the view needs frames between ticks: only while blinking or easing back.
+    /// Everywhere else it is drawn once a tick, as before.
+    public static func animates(_ moment: CandleMoment, easing: Bool, reduceMotion: Bool) -> Bool {
+        (moment == .closing && !reduceMotion) || (moment == .running && easing)
     }
 }
 
@@ -124,7 +187,7 @@ public enum CandleMoment: Equatable, Sendable {
     /// The last seconds before the shown candle closes (`CandleText.isLastSeconds`: 10 s,
     /// or 5 s on a 1-minute candle).
     case closing
-    /// The first 5 s after the shown candle closed, counted from that close (at 09:46
+    /// The first 5 s (3 s after a 1-minute candle) after the shown candle closed, counted from that close (at 09:46
     /// after a 2-minute open, from 09:46, though the 5-minute candle shown then started
     /// at 09:45). Only after a natural turn: not after a wake, a simulation jump, a clock
     /// correction, a changed setting or resting.

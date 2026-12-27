@@ -246,10 +246,16 @@ public struct SessionLine: Equatable, Sendable {
     /// For one of your alerts: its label and the part that is never cut (" in 3:00", " now").
     public let alertLabel: String?
     public let alertSuffix: String?
+    /// The lead is the live candle's time left ("5m closes in 0:08"), carried by the line
+    /// on a panel too small for it beside the candle: it lights with the candle. Not an
+    /// alert or a heads-up, which win the line as before.
+    public let isCandleCountdown: Bool
 
-    public init(lead: String, kind: Kind, notice: Notice? = nil, alertLabel: String? = nil, alertSuffix: String? = nil) {
+    public init(lead: String, kind: Kind, notice: Notice? = nil, alertLabel: String? = nil, alertSuffix: String? = nil,
+                isCandleCountdown: Bool = false) {
         self.lead = lead; self.kind = kind; self.notice = notice
         self.alertLabel = alertLabel; self.alertSuffix = alertSuffix
+        self.isCandleCountdown = isCandleCountdown
     }
 
     /// The whole line with the full notice: "Closed · Tomorrow Thanksgiving Day". The record
@@ -398,7 +404,7 @@ extension ClockLogic {
             if options.candleOnLine, c.isRunning {
                 // The candle's own format ("60:00", not "1:00:00"), as beside the candle.
                 let lead = "\(Candle.label(c.minutes)) closes in \(CandleText.timeLeft(c.secondsLeft))"
-                return SessionLine(lead: lead, kind: .countdown, notice: ahead)
+                return SessionLine(lead: lead, kind: .countdown, notice: ahead, isCandleCountdown: true)
             }
         } else if options.candleCountdown, options.candleMinutes > 0, phase == .regular, let s = session,
            RangeProgress(open: s.open, now: now) == nil,

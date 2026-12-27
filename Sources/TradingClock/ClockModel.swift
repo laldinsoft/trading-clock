@@ -23,20 +23,28 @@ final class ClockModel {
     /// The line for a panel too small for the time beside the candle: it carries the
     /// candle's time left whenever the candle runs. Nil while the candle is off.
     private(set) var candleLine: SessionLine?
-    /// Counts natural new candles (consecutive ticks across the shown candle's close), for
-    /// the glow; not after a changed setting, wake, a simulation jump, a clock correction
-    /// or resting. The turns into and out of the open's timeframe count: the candle
-    /// shown before them closed.
+    /// Counts natural new candles (consecutive ticks across the shown candle's close); not
+    /// after a changed setting, wake, a simulation jump, a clock correction or resting.
+    /// The turns into and out of the open's timeframe count: the candle shown before them
+    /// closed. (It drove 0.7.0's glow; the just-closed look replaced that.)
     private(set) var candleTurns = 0
     /// Changes whenever the candle doesn't simply run on from the last tick; the view
     /// doesn't animate the fill across a change.
     private(set) var candleEpoch = 0
     /// When the candle shown before this one closed, if this run of ticks saw it close
-    /// (a natural turn) less than `CandleText.justClosedLength` ago; else nil.
+    /// (a natural turn) within its hold (`CandleText.justClosedLength`); else nil.
     private(set) var candleClosedAt: Date?
+    /// The timeframe of the candle that closed at `candleClosedAt`: its hold is 3 s after
+    /// a 1-minute candle, 5 s after any other.
+    @ObservationIgnored private var candleClosedMinutes = 5
     /// The state the candle timer's look draws from: resting, running, the last seconds
-    /// (`closing`) or the five seconds after a close (`justClosed`), from `now` each tick.
+    /// (`closing`) or the seconds after a close (`justClosed`), from `now` each tick.
     private(set) var candleMoment: CandleMoment = .resting
+    /// The wall-clock time of the last tick (real, not simulated): the blink counts from it.
+    private(set) var candleTickedAt = Date.distantPast
+    /// Set on the tick where a hold ends and the candle runs on (real time), for the 0.6 s
+    /// ease back; nil on every other tick.
+    private(set) var candleEaseFrom: Date?
     /// The candle at the last tick, and whether that tick ran straight on into this one.
     @ObservationIgnored private var lastCandle: LiveCandle?
     @ObservationIgnored private var candleContinuous = false
@@ -244,7 +252,7 @@ final class ClockModel {
         nextBoundary = calendar.nextBoundary(after: now)
         let options = settings.lineOptions
         line = ClockLogic.sessionLine(at: now, calendar: calendar, options: options, futures: futures)
-        updateCandle(now: now, options: options)
+        updateCandle(now: now, real: real, options: options)
         // The chips change on whole minutes (their times and minute countdowns), so they
         // are rebuilt once a minute, and at once when the calendar or the settings change.
         let minute = Int(floor(now.timeIntervalSince1970 / 60))
@@ -272,10 +280,10 @@ final class ClockModel {
     }
 
     /// The candle, the small-panel line, and whether this tick turned a candle over.
-    private func updateCandle(now: Date, options: LineOptions) {
+    private func updateCandle(now: Date, real: Date, options: LineOptions) {
         guard options.liveCandle else {
             candle = nil; candleLine = nil; lastCandle = nil; candleContinuous = false
-            candleClosedAt = nil; candleMoment = .resting; lastCandleSettings = nil
+            candleClosedAt = nil; candleMoment = .resting; lastCandleSettings = nil; candleEaseFrom = nil
             return
         }
         let c = CandleClock.candle(at: now, calendar: calendar, minutes: options.candleMinutes, hourly: options.hourly,
@@ -290,9 +298,10 @@ final class ClockModel {
         // new candle's start: at the handover from the open's timeframe the new candle
         // started earlier (09:45 at 09:46), and an hourly candle that gave way at 09:30
         // hadn't closed then.
-        if natural, let end = lastCandle?.end, end <= now, end != lastCountedClose {
+        if natural, let prev = lastCandle, let end = prev.end, end <= now, end != lastCountedClose {
             candleTurns += 1
             candleClosedAt = end
+            candleClosedMinutes = prev.minutes
             lastCountedClose = end
         } else if !natural {
             // After a jump, wake or correction the same close may come round again (a second
@@ -300,14 +309,20 @@ final class ClockModel {
             candleClosedAt = nil
             lastCountedClose = nil
         }
-        if let t = candleClosedAt, now.timeIntervalSince(t) >= CandleText.justClosedLength { candleClosedAt = nil }
-        candleMoment = CandleText.moment(c, now: now, closedAt: candleClosedAt)
+        if let t = candleClosedAt, now.timeIntervalSince(t) >= CandleText.justClosedLength(after: candleClosedMinutes) {
+            candleClosedAt = nil
+        }
+        let previousMoment = candleMoment
+        candleMoment = CandleText.moment(c, now: now, closedAt: candleClosedAt, closedMinutes: candleClosedMinutes)
         // Anything but the same candle running on (a new candle, a timeframe change, a
         // jump, wake, a clock correction, resting) starts a new epoch: the view never
         // animates the fill across one (QA's motion note: 5 → 10 min keeps the start).
-        if !(natural && lastCandle?.start == c.start && lastCandle?.end == c.end) {
-            candleEpoch &+= 1
-        }
+        let runsOn = natural && lastCandle?.start == c.start && lastCandle?.end == c.end
+        if !runsOn { candleEpoch &+= 1 }
+        // The hold ended with the same candle running on: ease back from this tick. Any
+        // other way out of it (a jump, a changed setting, rest) changes at once.
+        candleEaseFrom = runsOn && previousMoment == .justClosed && candleMoment == .running ? real : nil
+        candleTickedAt = real
         candle = c
         lastCandle = c
         lastCandleSettings = settingsNow

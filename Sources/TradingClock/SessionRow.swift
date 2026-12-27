@@ -13,6 +13,9 @@ struct SessionRow: View {
     let layout: ClockView.Layout
     /// The simulation badge: the long form ("SIM 0:25") first, then the short ("SIM").
     let badge: SimulationBadge?
+    /// When the lead is the candle's time left (`SessionLine.isCandleCountdown`), how lit
+    /// it is: 0 in the secondary colour, 1 in the close colour.
+    var candleLit: Double = 0
 
     /// One candidate row: a rung, with or without the long badge.
     struct Candidate: Equatable {
@@ -82,6 +85,9 @@ struct SessionRow: View {
     private var leadText: Text {
         if line.leadIsPhaseWord {
             return Text(line.lead).foregroundStyle(Self.phaseColor(phase)).tracking(layout.info * 0.04)
+        }
+        if line.isCandleCountdown, candleLit > 0 {
+            return Text(line.lead).foregroundStyle(Ink(Theme.secondary).mix(Ink(Theme.candleClose), candleLit).color)
         }
         return Text(line.lead).foregroundStyle(Theme.secondary)
     }

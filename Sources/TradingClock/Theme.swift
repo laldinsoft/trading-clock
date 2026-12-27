@@ -18,6 +18,9 @@ enum Theme {
     }
 
     static let secondary = Color(hex: 0x8A9099)
+    /// The candle timer's close colour, the same in every session (designer's SPEC A, 27 Dec):
+    /// a yellow apart from all five session colours; 15.85:1 on the background.
+    static let candleClose = Color(hex: 0xFFEE52)
     static let track = Color.white.opacity(0.10)
 
     /// Each opening-range stage keeps its own hue so the eye learns them:
