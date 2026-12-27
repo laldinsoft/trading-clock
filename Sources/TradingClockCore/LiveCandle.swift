@@ -101,6 +101,63 @@ public enum CandleText {
         guard c.isRunning else { return false }
         return c.secondsLeft.rounded(.up) <= (c.minutes == 1 ? 5 : 10)
     }
+
+    /// How long the just-closed state lasts, counted from the close.
+    public static let justClosedLength: TimeInterval = 5
+
+    /// Where the shown candle is, for the look: `closedAt` is the close of the candle
+    /// before it when the clock saw that close happen (a natural turn), else nil.
+    public static func moment(_ c: LiveCandle, now: Date, closedAt: Date?) -> CandleMoment {
+        guard c.isRunning else { return .resting }
+        if let closedAt, now >= closedAt, now.timeIntervalSince(closedAt) < justClosedLength { return .justClosed }
+        return isLastSeconds(c) ? .closing : .running
+    }
+}
+
+/// The states the candle timer's look draws from (part 2 designs them). All come from
+/// the time; nothing is timed.
+public enum CandleMoment: Equatable, Sendable {
+    /// No candle runs.
+    case resting
+    /// A candle runs, neither just closed nor about to.
+    case running
+    /// The last seconds before the shown candle closes (`CandleText.isLastSeconds`: 10 s,
+    /// or 5 s on a 1-minute candle).
+    case closing
+    /// The first 5 s after the shown candle closed, counted from that close (at 09:46
+    /// after a 2-minute open, from 09:46, though the 5-minute candle shown then started
+    /// at 09:45). Only after a natural turn: not after a wake, a simulation jump, a clock
+    /// correction, a changed setting or resting.
+    case justClosed
+}
+
+/// A separate timeframe for the first 15 minutes of regular hours (Omer, 27 Dec): off
+/// unless chosen. From the 09:30 open its candles count from the open; the one still
+/// running at 09:45 finishes first, and then the chosen timeframe takes over, joining
+/// its own candle under way. The live candle, the tick and the line's countdown all
+/// follow it.
+public enum OpenTimeframe {
+    /// 0 is off; the timeframes that fit in 15 minutes.
+    public static let choices = [1, 2, 3, 5, 10, 15]
+    /// How long after the open it applies: fixed, not a setting.
+    public static let length: TimeInterval = 15 * 60
+
+    /// When the open's timeframe gives way on `s`: the end of its candle running at 09:45
+    /// (09:45 for 1, 3, 5 and 15 minutes; 09:46 for 2; 09:50 for 10). Never after the close.
+    public static func handover(_ s: SessionTimes, minutes: Int) -> Date {
+        let step = Double(minutes) * 60
+        return min(s.open.addingTimeInterval(ceil(length / step) * step), s.close)
+    }
+
+    /// The open's timeframe and the stretch its candles fill, from the open to the
+    /// handover, if it is in force at `now`; nil when it's off or `now` is outside it.
+    /// The one answer to "which timeframe now" for the candle, the tick and the countdown.
+    public static func stretch(at now: Date, session s: SessionTimes?, minutes: Int)
+        -> (minutes: Int, start: Date, end: Date)? {
+        guard choices.contains(minutes), let s, now >= s.open else { return nil }
+        let end = handover(s, minutes: minutes)
+        return now < end ? (minutes, s.open, end) : nil
+    }
 }
 
 public enum CandleClock {
@@ -120,10 +177,21 @@ public enum CandleClock {
     ///    short by a halt (13:15 on some holidays).
     /// 4. Otherwise `.resting`, with when a candle starts again.
     ///
-    /// In every mode consecutive candles are the same or adjoining; none overlap.
+    /// With a timeframe for the open (`open`, one of `OpenTimeframe.choices`; 0 is off),
+    /// that one runs from the 09:30 open to its handover (`OpenTimeframe`) on every trading
+    /// day, ahead of all the above.
+    ///
+    /// In every mode consecutive candles are the same or adjoining; none overlap, but for
+    /// one exception: at the handover from the open's timeframe the chosen one joins its
+    /// own candle under way (09:45–09:50 at 09:46, after a 2-minute open), and an hourly
+    /// candle on the clock hour that gave way at 09:30 is picked up again.
     public static func candle(at now: Date, calendar: NYSECalendar, minutes: Int,
                               hourly: HourlyAlignment = .clockHour, hours: CandleHours = .stocks,
-                              futures: FuturesCalendar = .standard) -> LiveCandle {
+                              futures: FuturesCalendar = .standard, open: Int = 0) -> LiveCandle {
+        if let o = OpenTimeframe.stretch(at: now, session: calendar.session(on: Day(now)), minutes: open) {
+            let span = Span(start: o.start, end: o.end, anchor: o.start, phase: .regular)
+            return running(now: now, minutes: o.minutes, step: Double(o.minutes) * 60, span: span)
+        }
         let minutes = Candle.choices.contains(minutes) ? minutes : 5
         let step = Double(minutes) * 60
         if let s = calendar.tradingSession(at: now), let span = span(of: s, at: now, minutes: minutes, hourly: hourly) {

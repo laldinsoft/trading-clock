@@ -46,7 +46,8 @@ public enum ClockLogic {
         }
         out += options.alerts.flatMap { a in a.times(after: from, through: now, calendar: calendar).map { _ in Firing.alert(a) } }
         if out.isEmpty, options.candleTick, options.candleMinutes > 0,
-           candleClose(after: from, through: now, calendar: calendar, minutes: options.candleMinutes, hourly: options.hourly) != nil {
+           candleClose(after: from, through: now, calendar: calendar, minutes: options.candleMinutes, hourly: options.hourly,
+                       open: options.openMinutes) != nil {
             out.append(.candleTick)
         }
         return out
@@ -54,13 +55,28 @@ public enum ClockLogic {
 
     /// The latest candle close in `(from, to]`: every `minutes` from the open (from 09:00
     /// for hourly candles on the clock hour), strictly inside regular hours (the open and
-    /// the close are bells of their own).
+    /// the close are bells of their own). With a timeframe for the open (`open`), its
+    /// closes up to and including the handover, and the chosen timeframe's only after it:
+    /// with 2 then 5 minutes, 09:44, 09:46 and 09:50, not 09:45.
     public static func candleClose(after from: Date, through to: Date, calendar: NYSECalendar, minutes: Int,
-                                   hourly: HourlyAlignment = .clockHour) -> Date? {
+                                   hourly: HourlyAlignment = .clockHour, open: Int = 0) -> Date? {
         guard minutes > 0, let s = calendar.session(on: Day(to)) else { return nil }
-        let step = Double(minutes) * 60
-        let a = Candle.anchor(s, minutes: minutes, hourly: hourly)
-        let t = a.addingTimeInterval(floor(to.timeIntervalSince(a) / step) * step)
+        var t: Date
+        // `to` itself may be the handover, the open's last close: look just before it.
+        if let o = OpenTimeframe.stretch(at: to.addingTimeInterval(-0.001), session: s, minutes: open) {
+            let step = Double(o.minutes) * 60
+            t = o.start.addingTimeInterval(floor(to.timeIntervalSince(o.start) / step) * step)
+        } else {
+            let step = Double(minutes) * 60
+            let a = Candle.anchor(s, minutes: minutes, hourly: hourly)
+            t = a.addingTimeInterval(floor(to.timeIntervalSince(a) / step) * step)
+            // The chosen timeframe's closes inside the open's stretch aren't shown: the
+            // latest close there is the handover.
+            if OpenTimeframe.choices.contains(open), to >= s.open {
+                let h = OpenTimeframe.handover(s, minutes: open)
+                if t <= h, to >= h { t = h }
+            }
+        }
         return t > s.open && t > from && t <= to && t < s.close ? t : nil
     }
 

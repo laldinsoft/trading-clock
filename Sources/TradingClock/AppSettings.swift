@@ -21,6 +21,9 @@ final class AppSettings {
     /// The candle timeframe in minutes (`Candle.choices`: 1, 2, 3, 5, 10, 15, 30 or 60),
     /// shared by the live candle, the tick and the countdown.
     var candleMinutes: Int { didSet { d.set(candleMinutes, forKey: "candleMinutes") } }
+    /// 0 = off (the default); otherwise the timeframe from the 09:30 open until its candle
+    /// running at 09:45 closes (`OpenTimeframe.choices`: 1, 2, 3, 5, 10 or 15).
+    var openCandleMinutes: Int { didSet { d.set(openCandleMinutes, forKey: "openCandleMinutes") } }
     /// A soft tick at each candle close during regular hours.
     var candleTick: Bool { didSet { d.set(candleTick, forKey: "candleTick") } }
     /// In regular hours, after the opening range, the line counts to the next candle close.
@@ -105,6 +108,8 @@ final class AppSettings {
         showInfoLine = d.bool(forKey: "showInfoLine")
         showCountdown = d.bool(forKey: "showCountdown")
         (candleMinutes, candleTick) = Self.migrateCandle(d)
+        let open = d.integer(forKey: "openCandleMinutes")
+        openCandleMinutes = OpenTimeframe.choices.contains(open) ? open : 0
         candleCountdown = d.bool(forKey: "candleCountdown")
         liveCandle = d.bool(forKey: "liveCandle")
         candleHours = d.string(forKey: "candleHours").flatMap(CandleHours.init(rawValue:)) ?? .stocksAndFutures
@@ -141,8 +146,11 @@ final class AppSettings {
     var lineOptions: LineOptions {
         LineOptions(headsUpMinutes: headsUpMinutes, headsUpOvernight: headsUpOvernight, candleMinutes: candleMinutes,
                     candleTick: candleTick, candleCountdown: candleCountdown, showCountdown: showCountdown, alerts: customAlerts,
-                    liveCandle: liveCandle, hourly: hourlyAlignment, candleHours: candleHours)
+                    liveCandle: liveCandle, hourly: hourlyAlignment, candleHours: candleHours, openMinutes: openCandleMinutes)
     }
+
+    /// Every timeframe the candle can show (`LineOptions.candleTimeframes`), for sizing.
+    var candleTimeframes: [Int] { LineOptions(candleMinutes: candleMinutes, openMinutes: openCandleMinutes).candleTimeframes }
 
     func shows(_ market: WorldMarket) -> Bool { !hiddenMarkets.contains(market.id) }
     func setShows(_ market: WorldMarket, _ on: Bool) { if on { hiddenMarkets.remove(market.id) } else { hiddenMarkets.insert(market.id) } }

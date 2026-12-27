@@ -23,15 +23,28 @@ final class ClockModel {
     /// The line for a panel too small for the time beside the candle: it carries the
     /// candle's time left whenever the candle runs. Nil while the candle is off.
     private(set) var candleLine: SessionLine?
-    /// Counts natural new candles (consecutive ticks across a candle's end), for the
-    /// glow; not after a timeframe change, wake, a simulation jump or resting.
+    /// Counts natural new candles (consecutive ticks across the shown candle's close), for
+    /// the glow; not after a changed setting, wake, a simulation jump, a clock correction
+    /// or resting. The turns into and out of the open's timeframe count: the candle
+    /// shown before them closed.
     private(set) var candleTurns = 0
     /// Changes whenever the candle doesn't simply run on from the last tick; the view
     /// doesn't animate the fill across a change.
     private(set) var candleEpoch = 0
+    /// When the candle shown before this one closed, if this run of ticks saw it close
+    /// (a natural turn) less than `CandleText.justClosedLength` ago; else nil.
+    private(set) var candleClosedAt: Date?
+    /// The state the candle timer's look draws from: resting, running, the last seconds
+    /// (`closing`) or the five seconds after a close (`justClosed`), from `now` each tick.
+    private(set) var candleMoment: CandleMoment = .resting
     /// The candle at the last tick, and whether that tick ran straight on into this one.
     @ObservationIgnored private var lastCandle: LiveCandle?
     @ObservationIgnored private var candleContinuous = false
+    /// The candle settings at the last tick: a change breaks the run of ticks.
+    @ObservationIgnored private var lastCandleSettings: CandleSettings?
+    /// The last close counted as a turn in this run of ticks, so a small step back of the
+    /// clock and over the same close again doesn't count it twice (QA r2 G2).
+    @ObservationIgnored private var lastCountedClose: Date?
     /// The wall and monotonic clocks at the last tick, to tell a natural tick from a
     /// clock correction.
     @ObservationIgnored private var lastTickWall: Date?
@@ -262,17 +275,33 @@ final class ClockModel {
     private func updateCandle(now: Date, options: LineOptions) {
         guard options.liveCandle else {
             candle = nil; candleLine = nil; lastCandle = nil; candleContinuous = false
+            candleClosedAt = nil; candleMoment = .resting; lastCandleSettings = nil
             return
         }
         let c = CandleClock.candle(at: now, calendar: calendar, minutes: options.candleMinutes, hourly: options.hourly,
-                                   hours: options.candleHours, futures: futures)
+                                   hours: options.candleHours, futures: futures, open: options.openMinutes)
         var small = options
         small.candleOnLine = true
         candleLine = ClockLogic.sessionLine(at: now, calendar: calendar, options: small, futures: futures)
-        let natural = candleContinuous && lastCandle?.isRunning == true && c.isRunning && lastCandle?.minutes == c.minutes
-        if natural, let prev = lastCandle, let end = prev.end, c.start == end {
+        let settingsNow = CandleSettings(options)
+        let continuous = candleContinuous && lastCandleSettings == settingsNow
+        let natural = continuous && lastCandle?.isRunning == true && c.isRunning
+        // A natural turn: the candle shown at the last tick closed since. Its close, not the
+        // new candle's start: at the handover from the open's timeframe the new candle
+        // started earlier (09:45 at 09:46), and an hourly candle that gave way at 09:30
+        // hadn't closed then.
+        if natural, let end = lastCandle?.end, end <= now, end != lastCountedClose {
             candleTurns += 1
+            candleClosedAt = end
+            lastCountedClose = end
+        } else if !natural {
+            // After a jump, wake or correction the same close may come round again (a second
+            // simulation of the open): it counts then.
+            candleClosedAt = nil
+            lastCountedClose = nil
         }
+        if let t = candleClosedAt, now.timeIntervalSince(t) >= CandleText.justClosedLength { candleClosedAt = nil }
+        candleMoment = CandleText.moment(c, now: now, closedAt: candleClosedAt)
         // Anything but the same candle running on (a new candle, a timeframe change, a
         // jump, wake, a clock correction, resting) starts a new epoch: the view never
         // animates the fill across one (QA's motion note: 5 → 10 min keeps the start).
@@ -281,7 +310,14 @@ final class ClockModel {
         }
         candle = c
         lastCandle = c
+        lastCandleSettings = settingsNow
         candleContinuous = true
+    }
+
+    /// The settings that decide which candle shows.
+    private struct CandleSettings: Equatable {
+        let minutes: Int, open: Int, hourly: HourlyAlignment, hours: CandleHours
+        init(_ o: LineOptions) { minutes = o.candleMinutes; open = o.openMinutes; hourly = o.hourly; hours = o.candleHours }
     }
 
     private func fire(_ kind: EventKind) {

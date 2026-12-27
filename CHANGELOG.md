@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **A timeframe for the open.** Settings ▸ Candles ▸ Timeframe at the open lets you pick another timeframe (1, 2, 3, 5,
+  10 or 15 minutes) for 09:30 to 09:45 on trading days, early closes included. A candle still running at 09:45 finishes
+  first: after 2-minute candles, the 09:44 one closes at 09:46, and a 5-minute timeframe takes over partway through its
+  09:45–09:50 candle. The candle timer, the tick and the countdown all follow it. Off by default; when it's off,
+  nothing changes.
+
 ## 0.7.0 — 2026-12-24
 
 ### Changes

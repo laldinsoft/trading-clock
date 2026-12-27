@@ -20,6 +20,9 @@ struct CandleBlock: View {
     let turns: Int
     /// The model's `candleEpoch`: the fill doesn't animate across a change.
     var epoch: Int = 0
+    /// The timeframes it can show today (`ClockView.Layout.fits`): with two, the text
+    /// column keeps the wider one's width, so the row doesn't move when they change over.
+    var fits: [Int] = []
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var glowing = false
@@ -108,8 +111,15 @@ struct CandleBlock: View {
                 .foregroundStyle(timeColor)
         }
         .lineLimit(1)
-        .frame(minWidth: d * (candle.minutes <= 5 ? 0.59 : 0.76), alignment: .leading)
+        .frame(minWidth: columnWidth(.withText, otherwise: d * (candle.minutes <= 5 ? 0.59 : 0.76)), alignment: .leading)
         .accessibilityHidden(true)
+    }
+
+    /// The column's least width: `otherwise` (today's) with one timeframe; with two, the
+    /// wider's measured width, the same whichever runs.
+    private func columnWidth(_ slot: ClockView.Layout.CandleSlot, otherwise: CGFloat) -> CGFloat {
+        guard fits.count > 1 else { return otherwise }
+        return fits.map { CandleRowWidth.column(d, slot: slot, minutes: $0) }.max()!
     }
 
     /// LOCAL on: the candle's pair over LOCAL's, cap height to baseline, each text placed
@@ -123,7 +133,7 @@ struct CandleBlock: View {
         let baselines = [capL, pair, capH - capV - 0.05 * d, capH]
         return ZStack(alignment: Alignment(horizontal: .leading, vertical: .digitBaseline)) {
             // Holds the column's minimum width; it has no height.
-            Color.clear.frame(width: d * 0.70, height: 0).alignmentGuide(.digitBaseline) { $0[.bottom] }
+            Color.clear.frame(width: columnWidth(.stacked, otherwise: d * 0.70), height: 0).alignmentGuide(.digitBaseline) { $0[.bottom] }
             placed(Text(CandleText.label(candle.minutes)).font(.system(size: labelSize, weight: .semibold)).tracking(1)
                 .foregroundStyle(labelColor), baseline: baselines[0], capH: capH)
             placed(Text(timeText).font(.system(size: valueSize, weight: timeWeight).monospacedDigit())
@@ -199,19 +209,28 @@ enum CandleRowWidth {
             x += max(tracked("LOCAL", 0.13 * d), text("00:00", 0.28 * d, .regular)) + 0.35 * d
         }
         let glyph = max(6, 0.18 * d)
-        let time = minutes <= 5 ? "0:00" : "00:00"   // set semibold in the last seconds, the widest
         switch slot {
         case .off: break
         case .glyphOnly: x += -0.05 * d + glyph
-        case .withText:
-            let column = max(d * (minutes <= 5 ? 0.59 : 0.76), tracked(CandleText.label(minutes), 0.13 * d), text(time, 0.28 * d, .semibold))
-            x += -0.05 * d + glyph + 0.10 * d + column
-        case .stacked:
-            let column = max(0.70 * d, tracked(CandleText.label(minutes), 0.12 * d), text(time, 0.24 * d, .semibold),
-                             tracked("LOCAL", 0.12 * d), text("00:00", 0.24 * d, .regular))
-            x += -0.05 * d + glyph + 0.10 * d + column
+        case .withText, .stacked: x += -0.05 * d + glyph + 0.10 * d + column(d, slot: slot, minutes: minutes)
         }
         return x + 1
+    }
+
+    /// The text column's width beside the candle, for `.withText` and `.stacked`.
+    static func column(_ d: CGFloat, slot: ClockView.Layout.CandleSlot, minutes: Int) -> CGFloat {
+        let text = { (s: String, size: CGFloat, weight: NSFont.Weight) in ceil(w(s, size, weight)) }
+        let tracked = { (s: String, size: CGFloat) in ceil(w(s, size, .semibold, digits: false) + CGFloat(s.count)) }
+        let time = minutes <= 5 ? "0:00" : "00:00"   // set semibold in the last seconds, the widest
+        switch slot {
+        case .withText:
+            return max(d * (minutes <= 5 ? 0.59 : 0.76), tracked(CandleText.label(minutes), 0.13 * d), text(time, 0.28 * d, .semibold))
+        case .stacked:
+            return max(0.70 * d, tracked(CandleText.label(minutes), 0.12 * d), text(time, 0.24 * d, .semibold),
+                       tracked("LOCAL", 0.12 * d), text("00:00", 0.24 * d, .regular))
+        case .off, .glyphOnly:
+            return 0
+        }
     }
 
     /// The largest digit size (to 0.01 pt) whose row fits in `width`.
