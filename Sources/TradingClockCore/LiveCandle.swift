@@ -197,8 +197,9 @@ public enum CandleMoment: Equatable, Sendable {
 /// A separate timeframe for the first 15 minutes of regular hours (Omer, 27 Dec): off
 /// unless chosen. From the 09:30 open its candles count from the open; the one still
 /// running at 09:45 finishes first, and then the chosen timeframe takes over, joining
-/// its own candle under way. The live candle, the tick and the line's countdown all
-/// follow it.
+/// its own candle under way. The live candle and the tick follow it. The line's candle
+/// countdowns are worked out on the same timeframe but aren't drawn in that stretch: the
+/// range bar holds the row from 09:30 to 10:00, and the separate countdown starts at 10:00.
 public enum OpenTimeframe {
     /// 0 is off; the timeframes that fit in 15 minutes.
     public static let choices = [1, 2, 3, 5, 10, 15]
@@ -214,7 +215,8 @@ public enum OpenTimeframe {
 
     /// The open's timeframe and the stretch its candles fill, from the open to the
     /// handover, if it is in force at `now`; nil when it's off or `now` is outside it.
-    /// The one answer to "which timeframe now" for the candle, the tick and the countdown.
+    /// The one answer to "which timeframe now" for the candle, the tick and the countdown
+    /// functions, so they can't disagree.
     public static func stretch(at now: Date, session s: SessionTimes?, minutes: Int)
         -> (minutes: Int, start: Date, end: Date)? {
         guard choices.contains(minutes), let s, now >= s.open else { return nil }

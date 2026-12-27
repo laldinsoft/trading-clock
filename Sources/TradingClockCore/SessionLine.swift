@@ -150,7 +150,8 @@ public struct LineOptions: Equatable, Sendable {
     /// carries it ("5m closes in 2:13") whenever the candle runs.
     public var candleOnLine: Bool
     /// 0 = off; otherwise the timeframe from the 09:30 open to its handover
-    /// (`OpenTimeframe`), for the candle, the tick and the countdown alike.
+    /// (`OpenTimeframe`), for the candle and the tick. (The line's countdowns use it too,
+    /// but none is drawn before 10:00; see `OpenTimeframe`.)
     public var openMinutes: Int
 
     public init(headsUpMinutes: Int = 0, headsUpOvernight: Bool = false, candleMinutes: Int = 5, candleTick: Bool = false,
